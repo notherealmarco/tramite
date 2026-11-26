@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -86,6 +87,27 @@ type Source struct {
 	Archive bool `yaml:"archive"`
 
 	Quirks Quirks `yaml:"quirks"`
+
+	// Routes overrides what the feed says about some lines: the name
+	// passengers use and the colors. Applied to everything Tramite serves,
+	// and listed in /v1/sources so clients apply them to the same lines
+	// from other backends (e.g. Transitous journeys).
+	Routes []RouteOverride `yaml:"routes"`
+}
+
+// RouteOverride changes one line (every GTFS route with that short name)
+// or one GTFS route. Empty fields keep the feed's value.
+type RouteOverride struct {
+	// Line: the routes' short name as in the feed, e.g. "MEA".
+	Line string `yaml:"line" json:"line,omitempty"`
+	// Route: one GTFS route_id instead of a whole line.
+	Route string `yaml:"route" json:"routeId,omitempty"`
+	// FriendlyName: what passengers call it, e.g. "MA". Shown instead of
+	// the short name; the short name stays the line's id.
+	FriendlyName string `yaml:"friendly_name" json:"friendlyName,omitempty"`
+	// Color and TextColor as in GTFS: hex without "#", e.g. "E27439".
+	Color     string `yaml:"color" json:"color,omitempty"`
+	TextColor string `yaml:"text_color" json:"textColor,omitempty"`
 }
 
 type StaticFeed struct {
@@ -173,7 +195,10 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 
 func (d Duration) MarshalYAML() (any, error) { return d.String(), nil }
 
-var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var (
+	idRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	colorRe = regexp.MustCompile(`^[0-9A-Fa-f]{6}$`)
+)
 
 // Load reads and validates a config file, filling in defaults.
 func Load(path string) (*Config, error) {
@@ -229,6 +254,11 @@ func (c *Config) applyDefaults() {
 		def(&s.Realtime.FastPoll, 2*time.Second)
 		def(&s.Realtime.MaxAge, 10*time.Minute)
 		def(&s.Quirks.Ghosts.Hold, 15*time.Minute)
+		for j := range s.Routes {
+			r := &s.Routes[j]
+			r.Color = strings.ToUpper(strings.TrimPrefix(r.Color, "#"))
+			r.TextColor = strings.ToUpper(strings.TrimPrefix(r.TextColor, "#"))
+		}
 		if s.Quirks.Ghosts.MaxStopsLeft == 0 {
 			s.Quirks.Ghosts.MaxStopsLeft = 2
 		}
@@ -264,6 +294,16 @@ func (c *Config) validate() error {
 		seen[s.ID] = true
 		if s.Static.URL == "" {
 			return fmt.Errorf("source %s: static.url is required", s.ID)
+		}
+		for _, r := range s.Routes {
+			switch {
+			case (r.Line == "") == (r.Route == ""):
+				return fmt.Errorf("source %s: each of routes needs line or route, not both", s.ID)
+			case r.FriendlyName == "" && r.Color == "" && r.TextColor == "":
+				return fmt.Errorf("source %s: route override %s%s changes nothing", s.ID, r.Line, r.Route)
+			case (r.Color != "" && !colorRe.MatchString(r.Color)) || (r.TextColor != "" && !colorRe.MatchString(r.TextColor)):
+				return fmt.Errorf("source %s: route override %s%s: colors are 6 hex digits, e.g. E27439", s.ID, r.Line, r.Route)
+			}
 		}
 	}
 	return nil

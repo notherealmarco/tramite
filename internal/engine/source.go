@@ -101,6 +101,7 @@ func (s *Source) Version() uint64 {
 
 // SetStatic swaps in a new timetable; realtime data is re-resolved on it.
 func (s *Source) SetStatic(f *gtfs.Feed) {
+	applyRouteOverrides(f, s.Cfg.Routes)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.st.feed = f
@@ -527,5 +528,36 @@ func (s *Source) saveGhosts() {
 	tmp := p + ".tmp"
 	if os.WriteFile(tmp, b, 0o644) == nil {
 		os.Rename(tmp, p)
+	}
+}
+
+// applyRouteOverrides sets the configured names and colors on f's routes.
+// A route override wins over a line override.
+func applyRouteOverrides(f *gtfs.Feed, overrides []config.RouteOverride) {
+	set := func(r *gtfs.Route, o config.RouteOverride) {
+		if o.FriendlyName != "" {
+			r.FriendlyName = o.FriendlyName
+		}
+		if o.Color != "" {
+			r.Color = o.Color
+		}
+		if o.TextColor != "" {
+			r.TextColor = o.TextColor
+		}
+	}
+	for _, o := range overrides {
+		if o.Line == "" {
+			continue
+		}
+		for i := range f.Routes {
+			if strings.EqualFold(f.Routes[i].Line(), o.Line) {
+				set(&f.Routes[i], o)
+			}
+		}
+	}
+	for _, o := range overrides {
+		if i, ok := f.RouteIdx[o.Route]; ok && o.Route != "" {
+			set(&f.Routes[i], o)
+		}
 	}
 }

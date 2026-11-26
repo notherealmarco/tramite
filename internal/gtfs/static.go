@@ -25,8 +25,11 @@ type Stop struct {
 type Route struct {
 	ID, ShortName, LongName string
 	Color, TextColor        string
-	Type                    int
-	Agency                  string
+	// FriendlyName: what passengers call the line when it isn't its short
+	// name (set by Tramite's route overrides, not GTFS).
+	FriendlyName string
+	Type         int
+	Agency       string
 }
 
 // Line is what people call the route: its short name, else its id.

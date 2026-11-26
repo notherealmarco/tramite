@@ -23,23 +23,25 @@ type TripStop struct {
 // with its times. For following a ride from where you board to where you
 // get off, or the bus you are on.
 type TripView struct {
-	Source         string      `json:"source"`
-	TripID         string      `json:"tripId"`
-	GTFSTripID     string      `json:"gtfsTripId"`
-	ServiceDate    string      `json:"serviceDate"`
-	RouteID        string      `json:"routeId"`
-	RouteShortName string      `json:"routeShortName"`
-	RouteColor     string      `json:"routeColor,omitempty"`
-	RouteTextColor string      `json:"routeTextColor,omitempty"`
-	RouteType      int         `json:"routeType"`
-	DirectionID    *int8       `json:"directionId,omitempty"`
-	Headsign       string      `json:"headsign"`
-	TripShortName  string      `json:"tripShortName,omitempty"`
-	Cancelled      bool        `json:"cancelled,omitempty"`
-	TripFrom       Place       `json:"tripFrom"`
-	TripTo         Place       `json:"tripTo"`
-	Vehicle        *VehicleRef `json:"vehicle,omitempty"`
-	StopTimes      []TripStop  `json:"stopTimes"`
+	Source         string `json:"source"`
+	TripID         string `json:"tripId"`
+	GTFSTripID     string `json:"gtfsTripId"`
+	ServiceDate    string `json:"serviceDate"`
+	RouteID        string `json:"routeId"`
+	RouteShortName string `json:"routeShortName"`
+	RouteColor     string `json:"routeColor,omitempty"`
+	RouteTextColor string `json:"routeTextColor,omitempty"`
+	// RouteFriendlyName: see StopTime.
+	RouteFriendlyName string      `json:"routeFriendlyName,omitempty"`
+	RouteType         int         `json:"routeType"`
+	DirectionID       *int8       `json:"directionId,omitempty"`
+	Headsign          string      `json:"headsign"`
+	TripShortName     string      `json:"tripShortName,omitempty"`
+	Cancelled         bool        `json:"cancelled,omitempty"`
+	TripFrom          Place       `json:"tripFrom"`
+	TripTo            Place       `json:"tripTo"`
+	Vehicle           *VehicleRef `json:"vehicle,omitempty"`
+	StopTimes         []TripStop  `json:"stopTimes"`
 }
 
 // Trip is a whole trip with its times at every stop, whatever its state
@@ -76,7 +78,8 @@ func (s *Source) Trip(tripID, line, stopID string) (*TripView, error) {
 			out = &TripView{
 				Source: d.Source, TripID: d.TripID, GTFSTripID: d.GTFSTripID, ServiceDate: d.ServiceDate,
 				RouteID: d.RouteID, RouteShortName: d.RouteShortName, RouteColor: d.RouteColor, RouteTextColor: d.RouteTextColor,
-				RouteType: d.RouteType, DirectionID: d.DirectionID, Headsign: d.Headsign, TripShortName: d.TripShortName,
+				RouteFriendlyName: d.RouteFriendlyName,
+				RouteType:         d.RouteType, DirectionID: d.DirectionID, Headsign: d.Headsign, TripShortName: d.TripShortName,
 				TripFrom: d.TripFrom, TripTo: d.TripTo, Vehicle: d.Vehicle, StopTimes: []TripStop{},
 			}
 			if d.DepartureTimestampReason == ReasonInferred {

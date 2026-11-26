@@ -59,3 +59,40 @@ places:
 		}
 	}
 }
+
+func TestRouteOverrides(t *testing.T) {
+	c, err := Parse([]byte(`
+sources:
+  - id: rome
+    static: {url: x}
+    routes:
+      - {line: MEA, friendly_name: MA, color: "#e27439"}
+      - {route: "42", text_color: FFFFFF}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Sources[0].Routes; len(r) != 2 || r[0].FriendlyName != "MA" || r[0].Color != "E27439" || r[1].TextColor != "FFFFFF" {
+		t.Fatalf("routes: %+v", r)
+	}
+	for _, bad := range []string{
+		`sources: [{id: a, static: {url: x}, routes: [{friendly_name: MA}]}]`,
+		`sources: [{id: a, static: {url: x}, routes: [{line: MEA, route: "1", friendly_name: MA}]}]`,
+		`sources: [{id: a, static: {url: x}, routes: [{line: MEA}]}]`,
+		`sources: [{id: a, static: {url: x}, routes: [{line: MEA, color: orange}]}]`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("accepted: %s", bad)
+		}
+	}
+}
+
+func TestExampleConfigParses(t *testing.T) {
+	c, err := Load("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Sources) == 0 || len(c.Sources[0].Routes) == 0 {
+		t.Fatalf("example has no route overrides: %+v", c.Sources)
+	}
+}

@@ -37,6 +37,11 @@ Many quirks have been added to workaround issues in the official feed of my city
     remembered there. On time, or late by the time the bus can be ready.
     Shown only when less than `max_wait` away at the stop; optionally only
     the first per line and terminus.
+- **Route overrides** (`routes`, per source): what passengers call a line
+  when it isn't its short name (`friendly_name`, e.g. Rome's `MEA` → `MA`),
+  and its colors. Served as `routeFriendlyName`, `routeColor` and
+  `routeTextColor`; the short name stays the line's id. `/v1/sources` lists
+  the overrides so clients can apply them to journeys from Transitous.
 - **Archive** (optional): every feed version saved under `data/raw` for
   analysis.
 

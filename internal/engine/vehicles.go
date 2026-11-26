@@ -5,17 +5,24 @@ import (
 	"strings"
 	"time"
 
+	"git.marcorealacci.me/marcorealacci/tramite/internal/config"
+	"git.marcorealacci.me/marcorealacci/tramite/internal/gtfs"
 	"git.marcorealacci.me/marcorealacci/tramite/internal/live"
 )
 
 // VehicleInfo is a live bus for the map.
 type VehicleInfo struct {
-	Source              string  `json:"source"`
-	ID                  string  `json:"id"`
-	RouteID             string  `json:"routeId,omitempty"`
-	RouteShortName      string  `json:"routeShortName,omitempty"`
-	RouteColor          string  `json:"routeColor,omitempty"`
-	RouteTextColor      string  `json:"routeTextColor,omitempty"`
+	Source         string `json:"source"`
+	ID             string `json:"id"`
+	RouteID        string `json:"routeId,omitempty"`
+	RouteShortName string `json:"routeShortName,omitempty"`
+	RouteColor     string `json:"routeColor,omitempty"`
+	RouteTextColor string `json:"routeTextColor,omitempty"`
+	// RouteFriendlyName: what passengers call the line, when it isn't
+	// routeShortName (a route override).
+	RouteFriendlyName string `json:"routeFriendlyName,omitempty"`
+	// RouteType: GTFS route_type, when the route is known.
+	RouteType           *int    `json:"routeType,omitempty"`
 	Headsign            string  `json:"headsign,omitempty"`
 	TripShortName       string  `json:"tripShortName,omitempty"`
 	TripID              string  `json:"tripId,omitempty"`
@@ -75,6 +82,11 @@ func (s *Source) Vehicles(f VehicleFilter) []VehicleInfo {
 	return out
 }
 
+func (vi *VehicleInfo) setRoute(r *gtfs.Route) {
+	t := r.Type
+	vi.RouteShortName, vi.RouteColor, vi.RouteTextColor, vi.RouteFriendlyName, vi.RouteType = r.Line(), r.Color, r.TextColor, r.FriendlyName, &t
+}
+
 func (s *Source) vehicleInfo(key string, v *live.Vehicle, now time.Time) VehicleInfo {
 	vi := VehicleInfo{Source: s.Cfg.ID, ID: key, Lat: v.Lat, Lon: v.Lon, Bearing: v.Bearing,
 		CurrentStopSequence: v.Seq, CurrentStatus: v.Status, StopID: v.StopID, Timestamp: v.Timestamp.UTC(),
@@ -87,7 +99,8 @@ func (s *Source) vehicleInfo(key string, v *live.Vehicle, now time.Time) Vehicle
 	if td, ok := s.vehOfAt(now)[key]; ok {
 		tr := &f.Trips[td.Trip]
 		r := &f.Routes[tr.Route]
-		vi.RouteID, vi.RouteShortName, vi.RouteColor, vi.RouteTextColor = r.ID, r.Line(), r.Color, r.TextColor
+		vi.RouteID = r.ID
+		vi.setRoute(r)
 		vi.Headsign, vi.TripShortName, vi.TripID, vi.GTFSTripID = tr.Headsign, tr.ShortName, s.tripID(td), tr.ID
 		if tr.Direction >= 0 {
 			d := tr.Direction
@@ -97,7 +110,7 @@ func (s *Source) vehicleInfo(key string, v *live.Vehicle, now time.Time) Vehicle
 		vi.Started = &started
 	} else if ri, ok := f.RouteIdx[v.Trip.RouteID]; ok {
 		r := &f.Routes[ri]
-		vi.RouteShortName, vi.RouteColor, vi.RouteTextColor = r.Line(), r.Color, r.TextColor
+		vi.setRoute(r)
 	}
 	if vi.StopID != "" {
 		vi.StopID = s.Prefix() + "_" + vi.StopID
@@ -130,6 +143,9 @@ type Status struct {
 	TripUpdatesStale bool `json:"tripUpdatesStale"`
 	Ghosts           int  `json:"ghosts"`
 	Inferred         int  `json:"inferred"`
+	// Routes: the configured overrides of names and colors, for clients to
+	// apply to these lines from other backends. routeId is prefixed.
+	Routes []config.RouteOverride `json:"routes,omitempty"`
 }
 
 func (s *Source) Status() Status {
@@ -143,6 +159,12 @@ func (s *Source) Status() Status {
 	st.TripUpdatesStale = s.st.tus != nil && !s.tusFresh(now)
 	if f := s.st.feed; f != nil {
 		st.StaticVersion, st.Trips = f.Version, len(f.Trips)
+	}
+	for _, o := range s.Cfg.Routes {
+		if o.Route != "" {
+			o.Route = s.Prefix() + "_" + o.Route
+		}
+		st.Routes = append(st.Routes, o)
 	}
 	return st
 }
