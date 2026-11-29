@@ -111,3 +111,26 @@ sources:
     headers:
       X-BusOne-Client: "Tramite for Trames (https://git.marcorealacci.me/marcorealacci/tramite; <contact>)"
       X-BusOne-Use: nonprofit
+
+  # TPER (Bologna and Ferrara) via BusOne: one feed for both networks
+  # (agencies "b" and "f"), stop ids with the network's letter ("b6059"),
+  # variants as lines ("11A", "11B", "11/"). Transitous has one feed per
+  # network, ids "6059" and line "11" with the variant as trip_short_name:
+  # one source per network, reshaped to match.
+  # - id: tper-bo
+  #   name: TPER Bologna
+  #   transitous_feed_id: it-Emilia-Romagna-TPER-Bologna
+  #   timezone: Europe/Rome
+  #   agency: b
+  #   stop_ids: {match: "^b(.+)$", replace: "$1"}
+  #   line_variants: {match: "^([0-9]+)[A-Z/]$", replace: "$1"}
+  #   static: {url: "https://proxy.busone.app/tper/gtfs.zip", check_every: 12h}
+  #   realtime:
+  #     trip_updates: https://proxy.busone.app/tper/gtfs-rt/trip-updates.pb
+  #     vehicle_positions: https://proxy.busone.app/tper/gtfs-rt/vehicle-positions.pb
+  #     busone_ws: wss://proxy.busone.app/tper/ws
+  #     min_poll: 20s
+  #   headers:
+  #     X-BusOne-Client: "Tramite for Trames (https://git.marcorealacci.me/marcorealacci/tramite; <contact>)"
+  #     X-BusOne-Use: nonprofit
+  # (tper-fe: the same with Ferrara's feed id, agency f and "^f(.+)$".)

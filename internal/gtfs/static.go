@@ -101,8 +101,25 @@ type Feed struct {
 	Version string
 }
 
+// Options reshape a feed while it loads (all optional).
+type Options struct {
+	// Agency keeps only that agency's routes and their trips.
+	Agency string
+	// StopID maps a feed stop id to the id served; false drops the stop
+	// (and its stop times).
+	StopID func(string) (string, bool)
+	// LineVariant maps a route short name to the line name served; when it
+	// matches, the old name becomes the trips' trip_short_name (if empty).
+	LineVariant func(string) (string, bool)
+}
+
 // Load parses a GTFS zip. loc overrides the agency timezone when not nil.
 func Load(data []byte, loc *time.Location, version string) (*Feed, error) {
+	return LoadWith(data, loc, version, Options{})
+}
+
+// LoadWith is Load with opts applied.
+func LoadWith(data []byte, loc *time.Location, version string, opts Options) (*Feed, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
@@ -136,20 +153,50 @@ func Load(data []byte, loc *time.Location, version string) (*Feed, error) {
 	}
 	f.Location = loc
 
+	// rawStop: the feed's stop ids (stop_times use them) when they are
+	// rewritten; nil otherwise (StopIdx serves).
+	var rawStop map[string]int32
+	if opts.StopID != nil {
+		rawStop = map[string]int32{}
+	}
 	if err := eachRow(files["stops.txt"], func(r row) error {
-		f.StopIdx[r.get("stop_id")] = int32(len(f.Stops))
+		id, parent := r.get("stop_id"), r.get("parent_station")
+		if opts.StopID != nil {
+			raw := id
+			var ok bool
+			if id, ok = opts.StopID(raw); !ok {
+				return nil
+			}
+			rawStop[raw] = int32(len(f.Stops))
+			if parent != "" {
+				parent, _ = opts.StopID(parent)
+			}
+		}
+		f.StopIdx[id] = int32(len(f.Stops))
 		lat, _ := strconv.ParseFloat(r.get("stop_lat"), 64)
 		lon, _ := strconv.ParseFloat(r.get("stop_lon"), 64)
-		f.Stops = append(f.Stops, Stop{ID: r.get("stop_id"), Code: r.get("stop_code"), Name: r.get("stop_name"),
-			Lat: lat, Lon: lon, Parent: r.get("parent_station")})
+		f.Stops = append(f.Stops, Stop{ID: id, Code: r.get("stop_code"), Name: r.get("stop_name"),
+			Lat: lat, Lon: lon, Parent: parent})
 		return nil
 	}); err != nil {
 		return nil, err
 	}
+	// variant: the route's own short name when LineVariant renamed it.
+	variant := map[int32]string{}
 	if err := eachRow(files["routes.txt"], func(r row) error {
+		if opts.Agency != "" && r.get("agency_id") != opts.Agency {
+			return nil
+		}
 		t, _ := strconv.Atoi(r.get("route_type"))
+		name := r.get("route_short_name")
+		if opts.LineVariant != nil {
+			if base, ok := opts.LineVariant(name); ok && base != name {
+				variant[int32(len(f.Routes))] = name
+				name = base
+			}
+		}
 		f.RouteIdx[r.get("route_id")] = int32(len(f.Routes))
-		f.Routes = append(f.Routes, Route{ID: r.get("route_id"), ShortName: r.get("route_short_name"),
+		f.Routes = append(f.Routes, Route{ID: r.get("route_id"), ShortName: name,
 			LongName: r.get("route_long_name"), Color: r.get("route_color"), TextColor: r.get("route_text_color"),
 			Type: t, Agency: r.get("agency_id")})
 		return nil
@@ -168,15 +215,22 @@ func Load(data []byte, loc *time.Location, version string) (*Feed, error) {
 		if d := r.get("direction_id"); d == "0" || d == "1" {
 			dir = int8(d[0] - '0')
 		}
+		short := r.get("trip_short_name")
+		if v, ok := variant[route]; ok && short == "" {
+			short = v
+		}
 		f.TripIdx[r.get("trip_id")] = int32(len(f.Trips))
 		f.Trips = append(f.Trips, Trip{ID: r.get("trip_id"), Route: route, Service: f.service(r.get("service_id")),
 			Direction: dir, Headsign: r.get("trip_headsign"),
-			ShortName: r.get("trip_short_name"), Shape: r.get("shape_id"), First: -1})
+			ShortName: short, Shape: r.get("shape_id"), First: -1})
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := f.loadStopTimes(files["stop_times.txt"]); err != nil {
+	if rawStop == nil {
+		rawStop = f.StopIdx
+	}
+	if err := f.loadStopTimes(files["stop_times.txt"], rawStop); err != nil {
 		return nil, err
 	}
 	return f, nil
@@ -219,14 +273,15 @@ func (f *Feed) loadCalendar(cal, dates *zip.File) error {
 	})
 }
 
-func (f *Feed) loadStopTimes(file *zip.File) error {
+// loadStopTimes reads stop_times; stops are looked up by the feed's ids.
+func (f *Feed) loadStopTimes(file *zip.File, stopIdx map[string]int32) error {
 	st := make([]StopTime, 0, 1<<20)
 	err := eachRow(file, func(r row) error {
 		trip, ok := f.TripIdx[r.get("trip_id")]
 		if !ok {
 			return nil
 		}
-		stop, ok := f.StopIdx[r.get("stop_id")]
+		stop, ok := stopIdx[r.get("stop_id")]
 		if !ok {
 			return nil
 		}

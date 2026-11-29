@@ -21,6 +21,7 @@ func (s *Source) CorrectedTripUpdates() ([]byte, error) {
 		if err := proto.Unmarshal(s.st.tuRaw, &m); err != nil {
 			return nil, err
 		}
+		s.localizeFeed(&m)
 	}
 	if m.Header == nil {
 		m.Header = &rt.FeedHeader{GtfsRealtimeVersion: proto.String("2.0")}
