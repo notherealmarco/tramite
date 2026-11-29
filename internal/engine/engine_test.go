@@ -578,3 +578,21 @@ func TestDayOffTimes(t *testing.T) {
 		t.Fatalf("quirk off: got %s", a.Departure.In(g.Rome))
 	}
 }
+
+func TestTripsByNumber(t *testing.T) {
+	fx := newFixture(t, false, false)
+	got := fx.src.TripsByNumber("12694")
+	if len(got) != 1 || got[0].GTFSTripID != "out1" || got[0].ServiceDate != "20261113" || got[0].TripShortName != "12694" ||
+		len(got[0].StopTimes) != 3 {
+		t.Fatalf("today's run: %+v", got)
+	}
+	if len(fx.src.TripsByNumber("99999")) != 0 || len(fx.src.TripsByNumber("")) != 0 {
+		t.Fatal("unknown number found")
+	}
+	// Just after midnight: yesterday's run ended long ago, today's is listed.
+	fx.now = time.Date(2026, 11, 14, 0, 10, 0, 0, g.Rome)
+	got = fx.src.TripsByNumber("12694")
+	if len(got) != 1 || got[0].ServiceDate != "20261114" {
+		t.Fatalf("after midnight: %+v", got)
+	}
+}

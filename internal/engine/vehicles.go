@@ -177,6 +177,10 @@ type Status struct {
 	// Routes: the configured overrides of names and colors, for clients to
 	// apply to these lines from other backends. routeId is prefixed.
 	Routes []config.RouteOverride `json:"routes,omitempty"`
+	// BBox: the area of the source's stops as [minLat, minLon, maxLat,
+	// maxLon], for clients to ask only the sources covering a place.
+	// Absent before a timetable is loaded.
+	BBox []float64 `json:"bbox,omitempty"`
 }
 
 func (s *Source) Status() Status {
@@ -190,6 +194,9 @@ func (s *Source) Status() Status {
 	st.TripUpdatesStale = s.st.tus != nil && !s.tusFresh(now)
 	if f := s.st.feed; f != nil {
 		st.StaticVersion, st.Trips = f.Version, len(f.Trips)
+	}
+	if b := s.st.extent; b != nil {
+		st.BBox = []float64{b.MinLat, b.MinLon, b.MaxLat, b.MaxLon}
 	}
 	for _, o := range s.Cfg.Routes {
 		if o.Route != "" {

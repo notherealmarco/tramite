@@ -80,9 +80,10 @@ Tramite finds the source from the prefix; an id no source covers is a 404.
 
 | Endpoint | |
 |---|---|
-| `GET /v1/sources` | what Tramite covers (`idPrefix` per source), timetable version, feed freshness |
+| `GET /v1/sources` | what Tramite covers (`idPrefix` per source, `bbox` of its stops), timetable version, feed freshness |
 | `GET /v1/stops/{stop}/departures?n=20&window=2h` | a stop's departures |
 | `GET /v1/stops/{stop}/departures?trip={trip}[&line={line}]` | one trip's row at that stop, whatever its state (bus already past, departure gone): for following a ride. A trip id from another timetable version is matched by run (its date and start minute, the stop, and `line` when given) |
+| `GET /v1/trips?number={number}[&source={id}]` | today's runs with that trip number (`trip_short_name`, e.g. a train number), and yesterday's still running; each a whole trip as below |
 | `GET /v1/trips/{trip}[?line={line}&stop={stop}]` | a whole trip: every stop in order with its times, and its bus. `stop` (a stop it calls at) and `line` let a trip id from another timetable version be matched by run; without `stop` such an id is a 404 |
 | `GET /v1/lines/{line}/vehicles` | live buses of a line |
 | `GET /v1/routes/{route}/vehicles` | live buses of one GTFS route |

@@ -41,6 +41,9 @@ func TestCovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetStatic(f)
+	if b := s.Status().BBox; len(b) != 4 || b[0] != 41.90 || b[1] != 12.50 || b[2] != 41.92 || b[3] != 12.52 {
+		t.Errorf("status bbox %v", b)
+	}
 	// Stops span 41.90–41.92, 12.50–12.52.
 	for _, c := range []struct {
 		box  BBox

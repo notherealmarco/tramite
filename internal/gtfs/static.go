@@ -92,6 +92,8 @@ type Feed struct {
 	RunIdx map[RunKey]int32
 	// Starts lists every trip by its first departure time.
 	Starts []int32
+	// byShortName: trips by lowercased trip_short_name.
+	byShortName map[string][]int32
 
 	services   []service
 	serviceIdx map[string]int32
@@ -227,6 +229,13 @@ func LoadWith(data []byte, loc *time.Location, version string, opts Options) (*F
 	}); err != nil {
 		return nil, err
 	}
+	f.byShortName = map[string][]int32{}
+	for i := range f.Trips {
+		if n := f.Trips[i].ShortName; n != "" {
+			k := strings.ToLower(n)
+			f.byShortName[k] = append(f.byShortName[k], int32(i))
+		}
+	}
 	if rawStop == nil {
 		rawStop = f.StopIdx
 	}
@@ -345,6 +354,12 @@ func (f *Feed) loadStopTimes(file *zip.File, stopIdx map[string]int32) error {
 	}
 	sort.Slice(f.Starts, func(a, b int) bool { return f.StartDep(f.Starts[a]) < f.StartDep(f.Starts[b]) })
 	return nil
+}
+
+// TripsByShortName lists the trips whose trip_short_name is name (case
+// ignored), e.g. a train number.
+func (f *Feed) TripsByShortName(name string) []int32 {
+	return f.byShortName[strings.ToLower(name)]
 }
 
 // TripStops returns trip t's stop times in order.

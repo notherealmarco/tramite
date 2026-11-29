@@ -285,3 +285,27 @@ func TestPlacesOff(t *testing.T) {
 		}
 	}
 }
+
+func TestTripsByNumberEndpoint(t *testing.T) {
+	srv, _, _ := setup(t)
+	resp, err := http.Get(srv.URL + "/v1/trips?number=12694")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got []engine.TripView
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || len(got) != 1 || got[0].TripID != "20261113_14:33_rome_out1" {
+		t.Fatalf("status %d trips %+v", resp.StatusCode, got)
+	}
+	resp2, err := http.Get(srv.URL + "/v1/trips?number=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != 400 {
+		t.Fatalf("no number: status %d", resp2.StatusCode)
+	}
+}
