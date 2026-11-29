@@ -54,6 +54,10 @@ Many quirks have been added to workaround issues in the official feed of my city
   and its colors. Served as `routeFriendlyName`, `routeColor` and
   `routeTextColor`; the short name stays the line's id. `/v1/sources` lists
   the overrides so clients can apply them to journeys from Transitous.
+- **Area** (per source, optional): `area: [minLat, minLon, maxLat, maxLon]`
+  replaces the bounds of the source's stops in `/v1/sources` (`bbox`) and
+  in area queries, for a feed with a few far stops (STA's long-distance
+  trains reach Calabria and Vienna).
 - **Reshaping** (per source, optional), to serve part of a bundled feed
   under Transitous' ids: `agency` keeps one agency's routes and trips (and
   drops other agencies' realtime entities); `stop_ids` rewrites stop ids

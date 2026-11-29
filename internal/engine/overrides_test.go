@@ -59,3 +59,22 @@ func TestCovers(t *testing.T) {
 		}
 	}
 }
+
+func TestAreaOverride(t *testing.T) {
+	s := NewSource(config.Source{ID: "rome", Area: []float64{41.91, 12.51, 41.92, 12.52}}, "")
+	f, err := gtfs.Load(gtfstest.Zip(gtfstest.Line60), nil, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetStatic(f)
+	if b := s.Status().BBox; len(b) != 4 || b[0] != 41.91 || b[3] != 12.52 {
+		t.Fatalf("bbox %v, want the configured area", b)
+	}
+	// Stop A (41.90, 12.50) is outside the configured area.
+	if s.Covers(BBox{41.895, 12.495, 41.905, 12.505}) {
+		t.Error("covers stop A's spot outside the configured area")
+	}
+	if !s.Covers(BBox{41.915, 12.515, 41.916, 12.516}) {
+		t.Error("doesn't cover inside the area")
+	}
+}
