@@ -90,3 +90,21 @@ func TestFrozenFeed(t *testing.T) {
 		t.Fatal("5 min old is not stale")
 	}
 }
+
+func TestGapNotAnInterval(t *testing.T) {
+	p := &Poller{MinPoll: 20 * time.Second}
+	t0 := time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		v := t0.Add(time.Duration(i*20) * time.Second)
+		p.Observe(v, v)
+	}
+	// Idling: versions seen 5 min apart must not stretch the schedule.
+	for i := 1; i <= 5; i++ {
+		p.MarkGap()
+		v := t0.Add(80*time.Second + time.Duration(i)*5*time.Minute)
+		p.Observe(v, v)
+	}
+	if p.Interval() != 20*time.Second {
+		t.Fatalf("interval %s, want 20s", p.Interval())
+	}
+}

@@ -129,6 +129,17 @@ type RealtimeFeed struct {
 	// MaxAge: a feed whose own timestamp is older than this is stale and
 	// ignored (buses not shown, departures back on the timetable).
 	MaxAge Duration `yaml:"max_age"`
+	// BusOneWS: BusOne's WebSocket for this feed (wss://proxy.busone.app/<ns>/ws).
+	// When set, a feed is downloaded when BusOne announces a new version
+	// (still at most once every MinPoll) instead of every MinPoll; if the
+	// socket is down, polling takes over.
+	BusOneWS string `yaml:"busone_ws"`
+	// IdlePoll: when set, a source nobody has asked about for IdleAfter is
+	// checked only this often; the next request wakes it (immediate fetch).
+	IdlePoll Duration `yaml:"idle_poll"`
+	// IdleAfter: time without requests after which the source idles
+	// (default 10m; only with IdlePoll).
+	IdleAfter Duration `yaml:"idle_after"`
 }
 
 // Quirks switches on processing a source needs. Everything is off by default:
@@ -253,6 +264,9 @@ func (c *Config) applyDefaults() {
 		def(&s.Realtime.MinPoll, 15*time.Second)
 		def(&s.Realtime.FastPoll, 2*time.Second)
 		def(&s.Realtime.MaxAge, 10*time.Minute)
+		if s.Realtime.IdlePoll.Duration > 0 {
+			def(&s.Realtime.IdleAfter, 10*time.Minute)
+		}
 		def(&s.Quirks.Ghosts.Hold, 15*time.Minute)
 		for j := range s.Routes {
 			r := &s.Routes[j]
@@ -294,6 +308,20 @@ func (c *Config) validate() error {
 		seen[s.ID] = true
 		if s.Static.URL == "" {
 			return fmt.Errorf("source %s: static.url is required", s.ID)
+		}
+		rt := s.Realtime
+		switch {
+		case rt.BusOneWS != "" && !strings.HasPrefix(rt.BusOneWS, "ws://") && !strings.HasPrefix(rt.BusOneWS, "wss://"):
+			return fmt.Errorf("source %s: realtime.busone_ws must start with wss:// (or ws://)", s.ID)
+		case rt.IdlePoll.Duration < 0 || rt.IdleAfter.Duration < 0:
+			return fmt.Errorf("source %s: realtime.idle_poll and idle_after must not be negative", s.ID)
+		case rt.IdlePoll.Duration > 0 && rt.IdlePoll.Duration < rt.MinPoll.Duration:
+			return fmt.Errorf("source %s: realtime.idle_poll (%s) is shorter than min_poll (%s)", s.ID, rt.IdlePoll, rt.MinPoll)
+		case rt.IdlePoll.Duration > 0 && rt.IdleAfter.Duration < time.Minute:
+			// Open streams renew their sources every ~20 s.
+			return fmt.Errorf("source %s: realtime.idle_after must be at least 1m", s.ID)
+		case rt.IdleAfter.Duration > 0 && rt.IdlePoll.Duration == 0:
+			return fmt.Errorf("source %s: realtime.idle_after needs idle_poll", s.ID)
 		}
 		for _, r := range s.Routes {
 			switch {

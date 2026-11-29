@@ -134,6 +134,7 @@ func (a *API) departures(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no source covers stop "+stop, http.StatusNotFound)
 		return
 	}
+	a.Svc.Touch(s.Cfg.ID)
 	q := r.URL.Query()
 	b, err := a.board(s, stop, q.Get("trip"), q.Get("line"), q.Get("n"), q.Get("window"))
 	if err != nil {
@@ -165,6 +166,7 @@ func (a *API) trip(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no source covers trip "+trip, http.StatusNotFound)
 		return
 	}
+	a.Svc.Touch(s.Cfg.ID)
 	q := r.URL.Query()
 	t, err := s.Trip(trip, q.Get("line"), q.Get("stop"))
 	if err != nil {
@@ -181,6 +183,7 @@ func (a *API) lineVehicles(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no source covers line "+line, http.StatusNotFound)
 		return
 	}
+	a.Svc.Touch(s.Cfg.ID)
 	writeJSON(w, r, s.Vehicles(engine.VehicleFilter{Line: line}))
 }
 
@@ -191,6 +194,7 @@ func (a *API) routeVehicles(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no source covers route "+route, http.StatusNotFound)
 		return
 	}
+	a.Svc.Touch(s.Cfg.ID)
 	writeJSON(w, r, s.Vehicles(engine.VehicleFilter{Route: route}))
 }
 
@@ -200,7 +204,17 @@ func (a *API) areaVehicles(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.touchArea(box)
 	writeJSON(w, r, a.vehiclesIn(box))
+}
+
+// touchArea marks as asked about every source whose stops the area touches.
+func (a *API) touchArea(box engine.BBox) {
+	for _, s := range a.Svc.Sources {
+		if s.Covers(box) {
+			a.Svc.Touch(s.Cfg.ID)
+		}
+	}
 }
 
 func (a *API) vehiclesIn(box engine.BBox) []engine.VehicleInfo {
@@ -216,6 +230,7 @@ func (a *API) tripUpdates(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
+	a.Svc.Touch(s.Cfg.ID)
 	b, err := s.CorrectedTripUpdates()
 	if err != nil {
 		writeErr(w, err)

@@ -41,6 +41,24 @@ var (
 		Help: "1 when a feed has not changed for much longer than usual.",
 	}, []string{"source", "feed"})
 
+	// What started each realtime fetch: poll (schedule), notice (BusOne
+	// announced a version), socket_quiet (socket up but silent too long),
+	// idle (rare check while nobody asks), wake (first request after idling).
+	FetchTriggers = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "tramite_fetch_triggers_total",
+		Help: "Realtime fetches by what started them.",
+	}, []string{"source", "feed", "trigger"})
+
+	Idle = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "tramite_source_idle",
+		Help: "1 while a source idles (nobody asked about it lately; fetched rarely).",
+	}, []string{"source"})
+
+	BusOneSocket = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "tramite_busone_socket_up",
+		Help: "1 while BusOne's announcement socket is connected.",
+	}, []string{"source"})
+
 	ProcessSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "tramite_process_seconds",
 		Help:    "Time from a new feed version to updated state (before pushing).",
@@ -99,7 +117,7 @@ func init() {
 	Registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		Fetches, FetchLag, FeedAge, FeedInterval, Stale, ProcessSeconds,
+		Fetches, FetchTriggers, Idle, BusOneSocket, FetchLag, FeedAge, FeedInterval, Stale, ProcessSeconds,
 		Vehicles, Ghosts, Inferred, DayOffTimes, StaticTrips, StreamClients, StreamEvents,
 		PlacesRequests, PlacesBillable,
 	)

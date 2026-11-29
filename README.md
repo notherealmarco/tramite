@@ -17,6 +17,18 @@ Many quirks have been added to workaround issues in the official feed of my city
   rhythm, waits after a new version and checks every couple of seconds
   around the expected next one. This works when the upstream answers
   `304 Not Modified`; otherwise it polls at a fixed, polite interval.
+- **BusOne announcements** (`busone_ws`, optional): BusOne's WebSocket says
+  when a feed has a new version; Tramite downloads it then, still at most
+  once every `min_poll`, and not at all while nothing changes. With the
+  socket down it falls back to polling.
+- **Idling** (`idle_poll`, optional): a source nobody asked about for
+  `idle_after` (default 10 min) is checked only every `idle_poll`. A request
+  about it (a stop, trip, line, its trip-updates feed, an area its stops
+  touch, or an open stream following any of these) wakes it with an
+  immediate fetch; that first answer can be up to `idle_poll` old.
+  An idling feed is not flagged stale. `tramite_source_idle`,
+  `tramite_busone_socket_up` and `tramite_fetch_triggers_total` show what
+  happens.
 - **Stale feeds.** A feed whose own timestamp is older than `max_age`
   (default 10 min) is flagged stale and its data ignored: no live buses,
   departures back on the timetable, polling slowed to `min_poll`. It's also

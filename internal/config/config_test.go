@@ -34,6 +34,36 @@ sources:
 	}
 }
 
+func TestBusOneAndIdleConfig(t *testing.T) {
+	c, err := Parse([]byte(`
+sources:
+  - id: cotral
+    static: {url: https://example.org/gtfs.zip}
+    realtime: {busone_ws: "wss://proxy.busone.app/cotral/ws", min_poll: 20s, idle_poll: 5m}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := c.Sources[0].Realtime
+	if rt.BusOneWS != "wss://proxy.busone.app/cotral/ws" || rt.IdlePoll.Duration != 5*time.Minute || rt.IdleAfter.Duration != 10*time.Minute {
+		t.Fatalf("realtime: %+v", rt)
+	}
+	c, err = Parse([]byte(`sources: [{id: a, static: {url: x}}]`))
+	if err != nil || c.Sources[0].Realtime.IdleAfter.Duration != 0 {
+		t.Fatalf("idling must stay off by default: %+v %v", c, err)
+	}
+	for _, bad := range []string{
+		`sources: [{id: a, static: {url: x}, realtime: {busone_ws: "https://proxy.busone.app/a/ws"}}]`,
+		`sources: [{id: a, static: {url: x}, realtime: {min_poll: 20s, idle_poll: 10s}}]`,
+		`sources: [{id: a, static: {url: x}, realtime: {idle_after: 10m}}]`,
+		`sources: [{id: a, static: {url: x}, realtime: {idle_poll: 5m, idle_after: 30s}}]`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("accepted: %s", bad)
+		}
+	}
+}
+
 func TestPlacesConfig(t *testing.T) {
 	c, err := Parse([]byte(`
 places:

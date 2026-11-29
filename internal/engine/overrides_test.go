@@ -5,6 +5,7 @@ import (
 
 	"git.marcorealacci.me/marcorealacci/tramite/internal/config"
 	"git.marcorealacci.me/marcorealacci/tramite/internal/gtfs"
+	"git.marcorealacci.me/marcorealacci/tramite/internal/gtfstest"
 )
 
 func TestApplyRouteOverrides(t *testing.T) {
@@ -26,5 +27,32 @@ func TestApplyRouteOverrides(t *testing.T) {
 	}
 	if b1.FriendlyName != "MB1" || b1.Color != "111111" {
 		t.Errorf("route override wins over line override: %+v", b1)
+	}
+}
+
+func TestCovers(t *testing.T) {
+	s := NewSource(config.Source{ID: "rome"}, "")
+	box := BBox{41.85, 12.45, 41.95, 12.55}
+	if s.Covers(box) {
+		t.Fatal("covers an area before any timetable")
+	}
+	f, err := gtfs.Load(gtfstest.Zip(gtfstest.Line60), nil, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetStatic(f)
+	// Stops span 41.90–41.92, 12.50–12.52.
+	for _, c := range []struct {
+		box  BBox
+		want bool
+	}{
+		{box, true},
+		{BBox{41.91, 12.51, 41.911, 12.511}, true}, // inside, between stops
+		{BBox{45.0, 7.6, 45.1, 7.7}, false},        // Turin
+		{BBox{41.93, 12.50, 41.95, 12.52}, false},  // just north
+	} {
+		if got := s.Covers(c.box); got != c.want {
+			t.Errorf("Covers(%v) = %v, want %v", c.box, got, c.want)
+		}
 	}
 }

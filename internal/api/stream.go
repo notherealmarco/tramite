@@ -37,9 +37,10 @@ const maxTopics = 200
 
 // A topic is one thing a stream follows.
 type topic struct {
-	name    string // as written by the client, echoed in events
-	kind    string // event name: "departures", "trip" or "vehicles"
-	source  string // source whose changes affect it; "" = any
+	name    string       // as written by the client, echoed in events
+	kind    string       // event name: "departures", "trip" or "vehicles"
+	source  string       // source whose changes affect it; "" = any
+	box     *engine.BBox // bbox topics: the area (sources it covers stay awake)
 	compute func() (any, error)
 	last    []byte // last data sent
 }
@@ -108,10 +109,19 @@ func (a *API) parseTopic(name string) (*topic, error) {
 		if err != nil {
 			return nil, fmt.Errorf("topic %q: %w", name, err)
 		}
-		return &topic{name: name, kind: "vehicles",
+		return &topic{name: name, kind: "vehicles", box: &box,
 			compute: func() (any, error) { return a.vehiclesIn(box), nil }}, nil
 	}
 	return nil, fmt.Errorf("topic %q: unknown kind %q (departures, trip, line, route, bbox)", name, kind)
+}
+
+// touch keeps the sources a topic reads from awake (see Service.Touch).
+func (a *API) touch(t *topic) {
+	if t.box != nil {
+		a.touchArea(*t.box)
+	} else if t.source != "" {
+		a.Svc.Touch(t.source)
+	}
 }
 
 // change is a subscription update sent to a stream's goroutine.
@@ -225,6 +235,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, t := range initial {
 		topics[t.name] = t
+		a.touch(t)
 		if send(t, true) != nil {
 			return
 		}
@@ -241,6 +252,10 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
+			// An open stream is someone watching: keep its sources awake.
+			for _, t := range topics {
+				a.touch(t)
+			}
 			rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || rc.Flush() != nil {
 				return
@@ -268,6 +283,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			c.done <- nil
 			for _, t := range fresh {
+				a.touch(t)
 				if send(t, true) != nil {
 					return
 				}
