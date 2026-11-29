@@ -54,6 +54,15 @@ Many quirks have been added to workaround issues in the official feed of my city
   and its colors. Served as `routeFriendlyName`, `routeColor` and
   `routeTextColor`; the short name stays the line's id. `/v1/sources` lists
   the overrides so clients can apply them to journeys from Transitous.
+- **Reshaping** (per source, optional), to serve part of a bundled feed
+  under Transitous' ids: `agency` keeps one agency's routes and trips (and
+  drops other agencies' realtime entities); `stop_ids` rewrites stop ids
+  with a regexp (stops that don't match are dropped); `line_variants`
+  serves variant lines under their base name and moves the variant to
+  `tripShortName`. BusOne's TPER feed bundles Bologna and Ferrara as
+  agencies `b` and `f` with stop ids `b6059`, and names variants `11A`,
+  `11B`, `11/`; Transitous has two feeds with stop ids `6059` and line
+  `11`: one source each, see `config.example.yaml`.
 - **Archive** (optional): every feed version saved under `data/raw` for
   analysis.
 

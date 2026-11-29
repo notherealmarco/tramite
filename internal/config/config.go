@@ -88,11 +88,59 @@ type Source struct {
 
 	Quirks Quirks `yaml:"quirks"`
 
+	// Agency keeps only this agency's routes (agency_id) and their trips;
+	// realtime entities of other agencies' trips are dropped. For a feed
+	// that bundles several networks Transitous lists apart (BusOne's TPER:
+	// Bologna "b", Ferrara "f"), one source per network.
+	Agency string `yaml:"agency"`
+	// StopIDs rewrites the feed's stop ids into the API's (and Transitous'):
+	// match/replace as Go regexp, e.g. {match: "^b(.+)$", replace: "$1"}.
+	// Stops that don't match are dropped: they belong to another source.
+	// Applied to the timetable and to realtime stop ids.
+	StopIDs *Rewrite `yaml:"stop_ids"`
+	// LineVariants: a route whose short name matches is served under the
+	// replacement as line name, and its old name becomes its trips'
+	// trip_short_name (when empty). BusOne's TPER names variants "11A",
+	// "11B", "11/"; TPER and Transitous call them all line "11" with the
+	// variant as trip_short_name: {match: "^([0-9]+)[A-Z/]$", replace: "$1"}.
+	LineVariants *Rewrite `yaml:"line_variants"`
+
 	// Routes overrides what the feed says about some lines: the name
 	// passengers use and the colors. Applied to everything Tramite serves,
 	// and listed in /v1/sources so clients apply them to the same lines
 	// from other backends (e.g. Transitous journeys).
 	Routes []RouteOverride `yaml:"routes"`
+}
+
+// Rewrite is a regexp substitution on an id or name.
+type Rewrite struct {
+	Match   string `yaml:"match"`
+	Replace string `yaml:"replace"`
+	re      *regexp.Regexp
+}
+
+// Apply rewrites v; false when v doesn't match.
+func (r *Rewrite) Apply(v string) (string, bool) {
+	re := r.re
+	if re == nil { // built by hand, not by Parse
+		re = regexp.MustCompile(r.Match)
+	}
+	if !re.MatchString(v) {
+		return v, false
+	}
+	return re.ReplaceAllString(v, r.Replace), true
+}
+
+func (r *Rewrite) compile() error {
+	if r.Match == "" {
+		return fmt.Errorf("match is required")
+	}
+	re, err := regexp.Compile(r.Match)
+	if err != nil {
+		return err
+	}
+	r.re = re
+	return nil
 }
 
 // RouteOverride changes one line (every GTFS route with that short name)
@@ -298,7 +346,16 @@ func (c *Config) validate() error {
 		return fmt.Errorf("places: limits must not be negative")
 	}
 	seen := map[string]bool{}
-	for _, s := range c.Sources {
+	for i := range c.Sources {
+		s := &c.Sources[i]
+		for name, rw := range map[string]*Rewrite{"stop_ids": s.StopIDs, "line_variants": s.LineVariants} {
+			if rw == nil {
+				continue
+			}
+			if err := rw.compile(); err != nil {
+				return fmt.Errorf("source %s: %s: %w", s.ID, name, err)
+			}
+		}
 		if !idRe.MatchString(s.ID) {
 			return fmt.Errorf("source id %q: use lowercase letters, digits and dashes", s.ID)
 		}

@@ -187,7 +187,7 @@ func (s *Service) runStatic(ctx context.Context, src *engine.Source, ready chan 
 		sum := sha256.Sum256(b)
 		version := hex.EncodeToString(sum[:])[:12]
 		t0 := time.Now()
-		f, err := gtfs.Load(b, loc, version)
+		f, err := gtfs.LoadWith(b, loc, version, src.LoadOptions())
 		if err != nil {
 			s.log.Error("static GTFS load failed", "source", cfg.ID, "err", err)
 			return false

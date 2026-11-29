@@ -127,16 +127,18 @@ func (s *Source) SetStatic(f *gtfs.Feed) {
 
 // ApplyVehicles replaces the vehicle positions.
 func (s *Source) ApplyVehicles(ts time.Time, vs []live.Vehicle) {
+	s.localizeVehicles(vs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.applyVehicles(ts, vs, true)
 	s.recompute()
-	metrics.Vehicles.WithLabelValues(s.Cfg.ID).Set(float64(len(vs)))
+	metrics.Vehicles.WithLabelValues(s.Cfg.ID).Set(float64(len(s.st.vehicles))) // other agencies' left out
 	s.saveGhosts()
 }
 
 // ApplyTripUpdates replaces the trip updates; raw is kept for the corrected feed.
 func (s *Source) ApplyTripUpdates(ts time.Time, tus []live.TripUpdate, raw []byte) {
+	s.localizeTripUpdates(tus)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.applyTripUpdates(ts, tus, raw)
@@ -253,6 +255,9 @@ func (s *Source) applyVehicles(ts time.Time, vs []live.Vehicle, trackGhosts bool
 	s.st.vehTrip = make(map[TripDay]*live.Vehicle, len(vs))
 	for i := range vs {
 		v := &vs[i]
+		if s.st.feed != nil && s.foreign(v.Trip) {
+			continue // another agency's bus: another source shows it
+		}
 		s.st.vehicles[v.Key] = v
 		if s.st.feed == nil {
 			continue

@@ -64,6 +64,41 @@ sources:
 	}
 }
 
+func TestReshapeConfig(t *testing.T) {
+	c, err := Parse([]byte(`
+sources:
+  - id: tper-bo
+    static: {url: x}
+    agency: b
+    stop_ids: {match: "^b(.+)$", replace: "$1"}
+    line_variants: {match: "^([0-9]+)[A-Z/]$", replace: "$1"}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Sources[0]
+	for in, want := range map[string]string{"b6059": "6059", "f12": ""} {
+		got, ok := s.StopIDs.Apply(in)
+		if (want == "") == ok || (ok && got != want) {
+			t.Errorf("stop %s -> %q %v", in, got, ok)
+		}
+	}
+	for in, want := range map[string]string{"11A": "11", "11/": "11", "13X": "13", "110": "", "11": ""} {
+		got, ok := s.LineVariants.Apply(in)
+		if (want == "") == ok || (ok && got != want) {
+			t.Errorf("line %s -> %q %v", in, got, ok)
+		}
+	}
+	for _, bad := range []string{
+		`sources: [{id: a, static: {url: x}, stop_ids: {match: "(", replace: ""}}]`,
+		`sources: [{id: a, static: {url: x}, line_variants: {replace: "$1"}}]`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("accepted: %s", bad)
+		}
+	}
+}
+
 func TestPlacesConfig(t *testing.T) {
 	c, err := Parse([]byte(`
 places:
