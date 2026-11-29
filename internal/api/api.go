@@ -48,6 +48,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /metrics", metrics.Handler())
 	mux.HandleFunc("GET /v1/sources", a.sources)
 	mux.HandleFunc("GET /v1/stops/{stop}/departures", a.departures)
+	mux.HandleFunc("GET /v1/trips", a.tripsByNumber)
 	mux.HandleFunc("GET /v1/trips/{trip}", a.trip)
 	mux.HandleFunc("GET /v1/lines/{line}/vehicles", a.lineVehicles)
 	mux.HandleFunc("GET /v1/routes/{route}/vehicles", a.routeVehicles)
@@ -174,6 +175,28 @@ func (a *API) trip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, r, t)
+}
+
+// tripsByNumber: ?number= (a train number, trip_short_name): today's runs
+// with it in every source (or ?source=), each a whole trip as /v1/trips/{trip}.
+func (a *API) tripsByNumber(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	number := strings.TrimSpace(q.Get("number"))
+	if number == "" || len(number) > 16 {
+		http.Error(w, "number= is required (at most 16 characters)", http.StatusBadRequest)
+		return
+	}
+	out := []engine.TripView{}
+	for _, s := range a.Svc.Sources {
+		if id := q.Get("source"); id != "" && id != s.Cfg.ID {
+			continue
+		}
+		if found := s.TripsByNumber(number); len(found) > 0 {
+			a.Svc.Touch(s.Cfg.ID)
+			out = append(out, found...)
+		}
+	}
+	writeJSON(w, r, out)
 }
 
 func (a *API) lineVehicles(w http.ResponseWriter, r *http.Request) {

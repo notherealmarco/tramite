@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -70,6 +71,15 @@ func (s *Source) Trip(tripID, line, stopID string) (*TripView, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
+	if out := s.tripView(td, now); out != nil {
+		return out, nil
+	}
+	return nil, ErrNotFound
+}
+
+// tripView builds run td's view (nil if it has no stops). Caller holds mu.
+func (s *Source) tripView(td TripDay, now time.Time) *TripView {
+	f := s.st.feed
 	var out *TripView
 	var inferred *StopTime // the first stop's row, when the trip is inferred
 	for i, st := range f.TripStops(td.Trip) {
@@ -105,8 +115,45 @@ func (s *Source) Trip(tripID, line, stopID string) (*TripView, error) {
 			RealTime: d.RealTime, DepartureTimestampReason: d.DepartureTimestampReason, Cancelled: d.Cancelled,
 		})
 	}
-	if out == nil {
-		return nil, ErrNotFound
+	return out
+}
+
+// TripsByNumber: today's runs whose trip_short_name is number (a train
+// number, "12633"), and yesterday's still running after midnight, in
+// departure order. Number case is ignored.
+func (s *Source) TripsByNumber(number string) []TripView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	f := s.st.feed
+	out := []TripView{}
+	if f == nil || number == "" {
+		return out
 	}
-	return out, nil
+	now := s.Now()
+	local := now.In(f.Location)
+	day := func(t time.Time) int { return t.Year()*10000 + int(t.Month())*100 + t.Day() }
+	today, yesterday := day(local), day(local.AddDate(0, 0, -1))
+	for _, t := range f.TripsByShortName(number) {
+		tr := &f.Trips[t]
+		if tr.First < 0 {
+			continue
+		}
+		for _, d := range []int{yesterday, today} {
+			if !f.Active(tr.Service, d) {
+				continue
+			}
+			// Yesterday's: only while it runs (its end, with some margin
+			// for delays, still ahead).
+			if d == yesterday && s.sched(d, f.LastStop(t).Arr).Add(3*time.Hour).Before(now) {
+				continue
+			}
+			if v := s.tripView(TripDay{t, d}, now); v != nil {
+				out = append(out, *v)
+			}
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		return out[a].StopTimes[0].ScheduledDeparture.Before(out[b].StopTimes[0].ScheduledDeparture)
+	})
+	return out
 }
