@@ -99,6 +99,22 @@ sources:
 	}
 }
 
+func TestAreaConfig(t *testing.T) {
+	c, err := Parse([]byte(`sources: [{id: sta, static: {url: x}, area: [46.15, 10.3, 47.15, 12.55]}]`))
+	if err != nil || len(c.Sources[0].Area) != 4 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for _, bad := range []string{
+		`sources: [{id: a, static: {url: x}, area: [46, 10, 47]}]`,
+		`sources: [{id: a, static: {url: x}, area: [47, 10, 46, 12]}]`,
+		`sources: [{id: a, static: {url: x}, area: [46, 10, 95, 12]}]`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("accepted: %s", bad)
+		}
+	}
+}
+
 func TestPlacesConfig(t *testing.T) {
 	c, err := Parse([]byte(`
 places:

@@ -106,7 +106,11 @@ func (s *Source) SetStatic(f *gtfs.Feed) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.st.feed = f
-	s.st.extent = extent(f.Stops)
+	if a := s.Cfg.Area; len(a) == 4 {
+		s.st.extent = &BBox{a[0], a[1], a[2], a[3]} // configured: the stops' bounds would mislead
+	} else {
+		s.st.extent = extent(f.Stops)
+	}
 	metrics.StaticTrips.WithLabelValues(s.Cfg.ID).Set(float64(len(f.Trips)))
 	if s.st.vehicles != nil {
 		vs := make([]live.Vehicle, 0, len(s.st.vehicles))

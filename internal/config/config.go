@@ -88,6 +88,12 @@ type Source struct {
 
 	Quirks Quirks `yaml:"quirks"`
 
+	// Area, when set, is the source's area as [minLat, minLon, maxLat,
+	// maxLon] instead of the bounds of its stops: for a feed with a few
+	// far stops (STA's long-distance trains reach Calabria and Vienna)
+	// that would make it cover places it doesn't serve. Served in
+	// /v1/sources (bbox) and used for area queries.
+	Area []float64 `yaml:"area"`
 	// Agency keeps only this agency's routes (agency_id) and their trips;
 	// realtime entities of other agencies' trips are dropped. For a feed
 	// that bundles several networks Transitous lists apart (BusOne's TPER:
@@ -348,6 +354,9 @@ func (c *Config) validate() error {
 	seen := map[string]bool{}
 	for i := range c.Sources {
 		s := &c.Sources[i]
+		if a := s.Area; a != nil && (len(a) != 4 || a[0] > a[2] || a[1] > a[3] || a[0] < -90 || a[2] > 90 || a[1] < -180 || a[3] > 180) {
+			return fmt.Errorf("source %s: area must be [minLat, minLon, maxLat, maxLon]", s.ID)
+		}
 		for name, rw := range map[string]*Rewrite{"stop_ids": s.StopIDs, "line_variants": s.LineVariants} {
 			if rw == nil {
 				continue
