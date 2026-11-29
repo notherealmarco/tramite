@@ -48,7 +48,8 @@ type Inference struct {
 }
 
 type state struct {
-	feed *gtfs.Feed
+	feed   *gtfs.Feed
+	extent *BBox // of the timetable's stops
 
 	vehicles map[string]*live.Vehicle
 	vehOf    map[string]TripDay
@@ -105,6 +106,7 @@ func (s *Source) SetStatic(f *gtfs.Feed) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.st.feed = f
+	s.st.extent = extent(f.Stops)
 	metrics.StaticTrips.WithLabelValues(s.Cfg.ID).Set(float64(len(f.Trips)))
 	if s.st.vehicles != nil {
 		vs := make([]live.Vehicle, 0, len(s.st.vehicles))

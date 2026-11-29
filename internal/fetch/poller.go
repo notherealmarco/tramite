@@ -45,7 +45,11 @@ type Poller struct {
 	supports304  bool
 	// versions: header timestamps (or arrival times) of the last versions.
 	versions []time.Time
-	lastNew  time.Time // local time the newest version was seen
+	// gapBefore[i]: versions[i-1] and versions[i] were not watched
+	// continuously (idle polling), so their distance is no interval.
+	gapBefore []bool
+	gap       bool      // the next new version starts after a gap
+	lastNew   time.Time // local time the newest version was seen
 }
 
 func (p *Poller) client() *http.Client {
@@ -118,16 +122,31 @@ func (p *Poller) Observe(version, seenAt time.Time) {
 		return
 	}
 	p.versions = append(p.versions, version)
+	p.gapBefore = append(p.gapBefore, p.gap)
+	p.gap = false
 	if len(p.versions) > 30 {
 		p.versions = p.versions[len(p.versions)-30:]
+		p.gapBefore = p.gapBefore[len(p.gapBefore)-30:]
 	}
 	p.lastNew = seenAt
+}
+
+// MarkGap says the feed is not being watched continuously (checked rarely
+// while its source idles): the time to the next new version is not one of
+// the upstream's intervals, and must not teach the schedule.
+func (p *Poller) MarkGap() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.gap = true
 }
 
 // intervals between consecutive versions, sorted.
 func (p *Poller) intervals() []time.Duration {
 	var d []time.Duration
 	for i := 1; i < len(p.versions); i++ {
+		if p.gapBefore[i] {
+			continue
+		}
 		if x := p.versions[i].Sub(p.versions[i-1]); x > 0 && x < time.Hour {
 			d = append(d, x)
 		}

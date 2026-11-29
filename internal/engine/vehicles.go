@@ -51,6 +51,37 @@ func (b BBox) Contains(lat, lon float64) bool {
 	return lat >= b.MinLat && lat <= b.MaxLat && lon >= b.MinLon && lon <= b.MaxLon
 }
 
+// Intersects: the two boxes overlap.
+func (b BBox) Intersects(o BBox) bool {
+	return b.MinLat <= o.MaxLat && o.MinLat <= b.MaxLat && b.MinLon <= o.MaxLon && o.MinLon <= b.MaxLon
+}
+
+// Covers: the area touches the source's stops (their bounding box); false
+// before a timetable is loaded.
+func (s *Source) Covers(box BBox) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.st.extent != nil && s.st.extent.Intersects(box)
+}
+
+// extent is the bounding box of a timetable's stops (nil if none has a
+// position).
+func extent(stops []gtfs.Stop) *BBox {
+	var b *BBox
+	for _, st := range stops {
+		if st.Lat == 0 && st.Lon == 0 {
+			continue
+		}
+		if b == nil {
+			b = &BBox{st.Lat, st.Lon, st.Lat, st.Lon}
+			continue
+		}
+		b.MinLat, b.MaxLat = min(b.MinLat, st.Lat), max(b.MaxLat, st.Lat)
+		b.MinLon, b.MaxLon = min(b.MinLon, st.Lon), max(b.MaxLon, st.Lon)
+	}
+	return b
+}
+
 // VehicleFilter selects live buses; empty fields match everything.
 type VehicleFilter struct {
 	// Line: what passengers call it, the API line id "<prefix>_<number>"

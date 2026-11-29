@@ -38,18 +38,31 @@ type Service struct {
 	mu        sync.Mutex
 	listeners []chan string
 	pollers   map[string]*fetch.Poller // "<source>/<feed>"
+	controls  map[string]*control      // by source id
 }
 
 func New(cfg *config.Config, log *slog.Logger) *Service {
 	s := &Service{Cfg: cfg, byID: map[string]*engine.Source{}, log: log,
 		client:  &http.Client{Timeout: 60 * time.Second},
-		archive: archive.Archive{Dir: cfg.DataDir}, pollers: map[string]*fetch.Poller{}}
+		archive: archive.Archive{Dir: cfg.DataDir}, pollers: map[string]*fetch.Poller{},
+		controls: map[string]*control{}}
+	now := time.Now()
 	for _, sc := range cfg.Sources {
 		src := engine.NewSource(sc, filepath.Join(cfg.DataDir, "state", sc.ID))
 		s.Sources = append(s.Sources, src)
 		s.byID[sc.ID] = src
+		s.controls[sc.ID] = newControl(src, now)
 	}
 	return s
+}
+
+// Touch records that a client asked about a source (its stops, trips,
+// vehicles, or an area it covers). A source with idle_poll set idles when
+// nobody asks; this wakes it.
+func (s *Service) Touch(source string) {
+	if c := s.controls[source]; c != nil {
+		c.touch(time.Now())
+	}
 }
 
 func (s *Service) Source(id string) *engine.Source { return s.byID[id] }
@@ -98,7 +111,10 @@ func (s *Service) FeedStatus(source, feed string) (FeedStatus, bool) {
 	if p == nil {
 		return FeedStatus{}, false
 	}
-	return FeedStatus{Interval: p.Interval(), Stale: p.Stale(time.Now())}, true
+	now := time.Now()
+	// An idling source is fetched rarely on purpose: not stale.
+	stale := !s.controls[source].isIdle(now) && p.Stale(now)
+	return FeedStatus{Interval: p.Interval(), Stale: stale}, true
 }
 
 // Run fetches all sources until ctx ends.
@@ -109,6 +125,13 @@ func (s *Service) Run(ctx context.Context) {
 		wg.Add(1)
 		go func() { defer wg.Done(); s.runStatic(ctx, src, ready) }()
 		rtc := src.Cfg.Realtime
+		if rtc.BusOneWS != "" {
+			c := s.controls[src.Cfg.ID]
+			ws := &fetch.BusOneSocket{URL: rtc.BusOneWS, Headers: s.headers(src.Cfg), Log: s.log.With("source", src.Cfg.ID),
+				OnNotice: c.notice, OnState: c.setSocket}
+			wg.Add(1)
+			go func() { defer wg.Done(); ws.Run(ctx) }()
+		}
 		for feed, url := range map[string]string{
 			"vehicle_positions": rtc.VehiclePositions, "trip_updates": rtc.TripUpdates, "alerts": rtc.Alerts,
 		} {
@@ -238,9 +261,18 @@ func (s *Service) runRealtime(ctx context.Context, src *engine.Source, feed, url
 	s.mu.Lock()
 	s.pollers[cfg.ID+"/"+feed] = p
 	s.mu.Unlock()
+	c := s.controls[cfg.ID]
+	w := &waiter{c: c, feed: feed, p: p}
+	trigger := triggerPoll
 	for {
+		idle := trigger == triggerIdle
+		if idle || trigger == triggerWake {
+			p.MarkGap() // not watched continuously since the last version
+		}
+		metrics.FetchTriggers.WithLabelValues(cfg.ID, feed, trigger).Inc()
 		res, err := p.Fetch(ctx)
 		now := time.Now()
+		w.lastFetch = now
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
@@ -259,13 +291,12 @@ func (s *Service) runRealtime(ctx context.Context, src *engine.Source, feed, url
 		if v := p.LastVersion(); !v.IsZero() {
 			metrics.FeedAge.WithLabelValues(cfg.ID, feed).Set(now.Sub(v).Seconds())
 		}
-		stale := p.Stale(now)
+		stale := !idle && p.Stale(now)
 		metrics.Stale.WithLabelValues(cfg.ID, feed).Set(b2f(stale))
 		metrics.FeedInterval.WithLabelValues(cfg.ID, feed).Set(p.Interval().Seconds())
-		select {
-		case <-ctx.Done():
+		var ok bool
+		if trigger, ok = w.next(ctx); !ok {
 			return
-		case <-time.After(p.NextDelay(time.Now())):
 		}
 	}
 }
