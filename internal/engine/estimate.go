@@ -184,6 +184,14 @@ func (s *Source) trackVehicles() {
 			lo, hi = s.seqWindow(td.Trip, v.Seq, dist)
 			tr.fixes, tr.passOK = nil, false
 		}
+		if s.waitingAtStart(td.Trip, v) {
+			// Pinned to the first stop: around a terminus the shape often
+			// loops back past it, and a parked bus's GPS wanders onto
+			// later parts of it.
+			tr.offRoute, tr.passOK = false, false
+			tr.fixes = []trackFix{{ts, float64(dist[0])}}
+			continue
+		}
 		along, off := sh.Project(v.Lat, v.Lon, lo, hi)
 		if off > cfg.OffRouteMeters {
 			tr.offRoute = true
@@ -205,6 +213,18 @@ func (s *Source) trackVehicles() {
 		}
 	}
 	s.maybeSavePaces()
+}
+
+// waitingAtStart: the feed says the bus is at its trip's first stop and its
+// fix is within terminus_m of it.
+func (s *Source) waitingAtStart(trip int32, v *live.Vehicle) bool {
+	f := s.st.feed
+	first := f.StopTimes[f.Trips[trip].First]
+	if v.Seq == 0 || v.Seq != first.Seq {
+		return false
+	}
+	st := &f.Stops[first.Stop]
+	return distanceMeters(v.Lat, v.Lon, st.Lat, st.Lon) <= s.Cfg.PositionEstimate.TerminusMeters
 }
 
 // seqWindow: the stretch of the shape between the stop before the bus's

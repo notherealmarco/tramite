@@ -178,6 +178,24 @@ func TestEstimateWaitsAtTerminus(t *testing.T) {
 	}
 }
 
+// A bus parked at the first stop where the shape loops back past it: its
+// GPS wanders onto the end of the loop, but it is still waiting (Rome's 64
+// at Termini looked 161 m down the route).
+func TestEstimateParkedWhereTheShapeLoops(t *testing.T) {
+	fx := newEstFixture(t, true)
+	fx.fix("1", "C1", 1, 0, 0, 0)
+	fx.fix("1", "C1", 1, 30, -15, 10) // nearer the loop's last leg than its first
+	fx.at(60)
+	if v := fx.bus("1"); v.Estimated {
+		t.Fatalf("parked bus moved: %+v", v)
+	}
+	// Leaving: moved from the start, not from the end of the loop.
+	fx.fix("1", "C1", 2, 60, 150, 0)
+	fx.fix("1", "C1", 2, 90, 300, 0)
+	fx.at(110)
+	near(t, "left", fx.bus("1"), 400, 0)
+}
+
 // A fix away from the route is shown as it is.
 func TestEstimateOffRoute(t *testing.T) {
 	fx := newEstFixture(t, true)
