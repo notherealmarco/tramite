@@ -49,6 +49,21 @@ Many quirks have been added to workaround issues in the official feed of my city
     remembered there. On time, or late by the time the bus can be ready.
     Shown only when less than `max_wait` away at the stop; optionally only
     the first per line and terminus.
+- **Position estimate** (`position_estimate`, per source, off by default):
+  Rome's GPS fixes are about a minute old when clients see them (~40 s at
+  publication, then kept until the bus's next fix), so buses are drawn a
+  few hundred metres behind. With it on, each fix is taken at its own
+  timestamp on the trip's shape (`shapes.txt`, `shape_dist_traveled`) and
+  moved on for the time since, stop to stop, at the pace buses really keep
+  between those stops: the last `recent_buses` through there within
+  `recent_window`, else the median at that hour on the previous
+  `history_days` days (kept in `data/state/<source>/paces`), else the bus's
+  own speed. `lat`/`lon` are then the estimate, with `estimated: true` and
+  the fix in `gpsLat`/`gpsLon`; streams get the positions every
+  `push_every`. Left as in the feed: fixes more than `off_route_m` from the
+  shape, buses within `terminus_m` of their first stop (waiting), fixes
+  older than `max_age`. Replayed on Rome's feeds (Nov 2026): 77 m from the
+  real position instead of 248 m (median).
 - **Route overrides** (`routes`, per source): what passengers call a line
   when it isn't its short name (`friendly_name`, e.g. Rome's `MEA` → `MA`),
   and its colors. Served as `routeFriendlyName`, `routeColor` and

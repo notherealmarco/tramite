@@ -61,18 +61,24 @@ type VP struct {
 	Status             rt.VehiclePosition_VehicleStopStatus
 	Lat, Lon           float32
 	Occupancy          *rt.VehiclePosition_OccupancyStatus
+	// TS: when the fix was taken (default: the feed's time).
+	TS time.Time
 }
 
 func Vehicles(ts time.Time, vs ...VP) []byte {
 	m := header(ts)
 	for _, v := range vs {
+		fix := ts
+		if !v.TS.IsZero() {
+			fix = v.TS
+		}
 		m.Entity = append(m.Entity, &rt.FeedEntity{Id: proto.String(v.Label), Vehicle: &rt.VehiclePosition{
 			Trip:                &rt.TripDescriptor{TripId: proto.String(v.Trip), RouteId: proto.String(v.Route), DirectionId: proto.Uint32(v.Dir), StartDate: proto.String("20261113")},
 			Vehicle:             &rt.VehicleDescriptor{Id: proto.String(v.Label), Label: proto.String(v.Label)},
 			Position:            &rt.Position{Latitude: proto.Float32(v.Lat), Longitude: proto.Float32(v.Lon)},
 			CurrentStopSequence: proto.Uint32(v.Seq),
 			CurrentStatus:       v.Status.Enum(),
-			Timestamp:           proto.Uint64(uint64(ts.Unix())),
+			Timestamp:           proto.Uint64(uint64(fix.Unix())),
 			OccupancyStatus:     v.Occupancy,
 		}})
 	}

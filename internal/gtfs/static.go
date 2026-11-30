@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -94,6 +95,10 @@ type Feed struct {
 	Starts []int32
 	// byShortName: trips by lowercased trip_short_name.
 	byShortName map[string][]int32
+	// Shapes by shape_id and StopDist (metres along the trip's shape, NaN
+	// unknown; parallel to StopTimes): only when loaded with Options.Shapes.
+	Shapes   map[string]*Shape
+	StopDist []float32
 
 	services   []service
 	serviceIdx map[string]int32
@@ -113,6 +118,9 @@ type Options struct {
 	// LineVariant maps a route short name to the line name served; when it
 	// matches, the old name becomes the trips' trip_short_name (if empty).
 	LineVariant func(string) (string, bool)
+	// Shapes loads shapes.txt and where each stop time is along its shape
+	// (from shape_dist_traveled), for placing buses along their route.
+	Shapes bool
 }
 
 // Load parses a GTFS zip. loc overrides the agency timezone when not nil.
@@ -239,7 +247,12 @@ func LoadWith(data []byte, loc *time.Location, version string, opts Options) (*F
 	if rawStop == nil {
 		rawStop = f.StopIdx
 	}
-	if err := f.loadStopTimes(files["stop_times.txt"], rawStop); err != nil {
+	if opts.Shapes {
+		if err := f.loadShapes(files["shapes.txt"]); err != nil {
+			return nil, err
+		}
+	}
+	if err := f.loadStopTimes(files["stop_times.txt"], rawStop, opts.Shapes); err != nil {
 		return nil, err
 	}
 	return f, nil
@@ -283,8 +296,10 @@ func (f *Feed) loadCalendar(cal, dates *zip.File) error {
 }
 
 // loadStopTimes reads stop_times; stops are looked up by the feed's ids.
-func (f *Feed) loadStopTimes(file *zip.File, stopIdx map[string]int32) error {
+// withDist also reads shape_dist_traveled into f.StopDist (in metres).
+func (f *Feed) loadStopTimes(file *zip.File, stopIdx map[string]int32, withDist bool) error {
 	st := make([]StopTime, 0, 1<<20)
+	var dist []float32 // shape_dist_traveled as in the feed, parallel to st
 	err := eachRow(file, func(r row) error {
 		trip, ok := f.TripIdx[r.get("trip_id")]
 		if !ok {
@@ -309,17 +324,39 @@ func (f *Feed) loadStopTimes(file *zip.File, stopIdx map[string]int32) error {
 		pu, _ := strconv.Atoi(r.get("pickup_type"))
 		do, _ := strconv.Atoi(r.get("drop_off_type"))
 		st = append(st, StopTime{Trip: trip, Stop: stop, Seq: int32(seq), Arr: arr, Dep: dep, Pickup: uint8(pu), Drop: uint8(do)})
+		if withDist {
+			d, err := strconv.ParseFloat(r.get("shape_dist_traveled"), 32)
+			if err != nil {
+				d = math.NaN()
+			}
+			dist = append(dist, float32(d))
+		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	sort.Slice(st, func(i, j int) bool {
-		if st[i].Trip != st[j].Trip {
-			return st[i].Trip < st[j].Trip
+	less := func(a, b *StopTime) bool {
+		if a.Trip != b.Trip {
+			return a.Trip < b.Trip
 		}
-		return st[i].Seq < st[j].Seq
-	})
+		return a.Seq < b.Seq
+	}
+	if withDist {
+		// Sort an index so the distances follow their stop times.
+		idx := make([]int32, len(st))
+		for i := range idx {
+			idx[i] = int32(i)
+		}
+		sort.Slice(idx, func(i, j int) bool { return less(&st[idx[i]], &st[idx[j]]) })
+		sorted, sd := make([]StopTime, len(st)), make([]float32, len(st))
+		for i, j := range idx {
+			sorted[i], sd[i] = st[j], dist[j]
+		}
+		st, f.StopDist = sorted, sd
+	} else {
+		sort.Slice(st, func(i, j int) bool { return less(&st[i], &st[j]) })
+	}
 	// Exact-size copies: the growing slice can be twice as big as needed.
 	f.StopTimes = slices.Clone(st)
 	st = f.StopTimes
@@ -353,6 +390,9 @@ func (f *Feed) loadStopTimes(file *zip.File, stopIdx map[string]int32) error {
 		}
 	}
 	sort.Slice(f.Starts, func(a, b int) bool { return f.StartDep(f.Starts[a]) < f.StartDep(f.Starts[b]) })
+	if withDist {
+		f.stopDistToMetres()
+	}
 	return nil
 }
 

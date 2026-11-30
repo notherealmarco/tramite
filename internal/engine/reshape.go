@@ -20,6 +20,7 @@ func (s *Source) LoadOptions() gtfs.Options {
 	if rw := s.Cfg.LineVariants; rw != nil {
 		o.LineVariant = rw.Apply
 	}
+	o.Shapes = s.Cfg.PositionEstimate.Enabled
 	return o
 }
 

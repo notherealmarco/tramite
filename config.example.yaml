@@ -57,6 +57,16 @@ sources:
       # - {line: "8", color: "F4A300", text_color: "000000"}
       # One GTFS route only.
       # - {route: "MEB1", color: "0570B5"}
+    # Move buses to where they should be now: Rome's fixes are a minute old.
+    position_estimate:
+      enabled: true
+      push_every: 5s        # streams get the moved positions this often
+      off_route_m: 60       # farther from the shape: shown as in the feed
+      terminus_m: 50        # this close to the first stop: waiting there
+      recent_window: 20m    # pace of the last recent_buses buses within this
+      recent_buses: 3
+      history_days: 7       # usual pace per hour from these days
+      max_age: 5m           # older fixes: shown as in the feed
     quirks:
       # After midnight some of Rome's predictions have the right time on the
       # wrong day (a day late or early), on trips still counted in the day

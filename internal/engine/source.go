@@ -5,6 +5,7 @@ package engine
 
 import (
 	"encoding/json"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -63,6 +64,11 @@ type state struct {
 	ghosts   map[string]*Ghost
 	inferred map[TripDay]Inference
 
+	// Position estimate: buses followed along their trips, stop-to-stop
+	// paces (nil when off).
+	tracks map[string]*track
+	paces  *paces
+
 	version uint64
 }
 
@@ -73,9 +79,13 @@ type Source struct {
 	Now func() time.Time
 	// StateDir keeps state across restarts (ghosts); empty disables it.
 	StateDir string
+	// Log, when set, gets what goes wrong in the background.
+	Log *slog.Logger
 
 	mu sync.RWMutex
 	st state
+	// paceIO serializes the pace files.
+	paceIO sync.Mutex
 }
 
 func NewSource(cfg config.Source, stateDir string) *Source {
@@ -83,6 +93,9 @@ func NewSource(cfg config.Source, stateDir string) *Source {
 	s.st.ghosts = map[string]*Ghost{}
 	s.st.inferred = map[TripDay]Inference{}
 	s.loadGhosts()
+	if s.estimating() {
+		s.st.paces = newPaces()
+	}
 	return s
 }
 
@@ -106,6 +119,7 @@ func (s *Source) SetStatic(f *gtfs.Feed) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.st.feed = f
+	s.st.tracks = nil // trip indices change
 	if a := s.Cfg.Area; len(a) == 4 {
 		s.st.extent = &BBox{a[0], a[1], a[2], a[3]} // configured: the stops' bounds would mislead
 	} else {
@@ -135,6 +149,7 @@ func (s *Source) ApplyVehicles(ts time.Time, vs []live.Vehicle) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.applyVehicles(ts, vs, true)
+	s.trackVehicles()
 	s.recompute()
 	metrics.Vehicles.WithLabelValues(s.Cfg.ID).Set(float64(len(s.st.vehicles))) // other agencies' left out
 	s.saveGhosts()

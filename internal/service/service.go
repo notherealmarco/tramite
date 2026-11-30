@@ -49,6 +49,7 @@ func New(cfg *config.Config, log *slog.Logger) *Service {
 	now := time.Now()
 	for _, sc := range cfg.Sources {
 		src := engine.NewSource(sc, filepath.Join(cfg.DataDir, "state", sc.ID))
+		src.Log = log.With("source", sc.ID)
 		s.Sources = append(s.Sources, src)
 		s.byID[sc.ID] = src
 		s.controls[sc.ID] = newControl(src, now)
@@ -160,6 +161,28 @@ func (s *Service) Run(ctx context.Context) {
 			}
 		}
 	}()
+	// Estimated positions move with the clock: streams get them every
+	// push_every.
+	for _, src := range s.Sources {
+		pe := src.Cfg.PositionEstimate
+		if !pe.Enabled {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			t := time.NewTicker(pe.PushEvery.Duration)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					s.Notify(src.Cfg.ID)
+				}
+			}
+		}()
+	}
 	wg.Wait()
 }
 

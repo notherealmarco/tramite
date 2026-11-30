@@ -44,6 +44,12 @@ type VehicleRef struct {
 	Lon       float64   `json:"lon,omitempty"`
 	Bearing   float32   `json:"bearing,omitempty"`
 	Timestamp time.Time `json:"timestamp,omitzero"`
+	// Estimated: lat, lon and bearing are where the bus should be now
+	// (position_estimate); gpsLat, gpsLon are its last fix, taken at
+	// timestamp.
+	Estimated bool    `json:"estimated,omitempty"`
+	GPSLat    float64 `json:"gpsLat,omitempty"`
+	GPSLon    float64 `json:"gpsLon,omitempty"`
 	// How crowded the bus is now (GTFS-RT OccupancyStatus: EMPTY,
 	// MANY_SEATS_AVAILABLE, FEW_SEATS_AVAILABLE, STANDING_ROOM_ONLY,
 	// CRUSHED_STANDING_ROOM_ONLY, FULL, NOT_ACCEPTING_PASSENGERS), when the
@@ -269,6 +275,10 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 		if v.HasPos {
 			d.Vehicle.Lat, d.Vehicle.Lon, d.Vehicle.Bearing = v.Lat, v.Lon, v.Bearing
 			d.Vehicle.Timestamp = v.Timestamp.UTC()
+			if lat, lon, brg, ok := s.estimate(v.Key, v, now); ok {
+				d.Vehicle.GPSLat, d.Vehicle.GPSLon = v.Lat, v.Lon
+				d.Vehicle.Lat, d.Vehicle.Lon, d.Vehicle.Bearing, d.Vehicle.Estimated = lat, lon, brg, true
+			}
 		}
 		if v.Seq > st.Seq {
 			visible = false // already past this stop

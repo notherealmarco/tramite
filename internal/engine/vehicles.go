@@ -42,6 +42,12 @@ type VehicleInfo struct {
 	StartDate string    `json:"startDate,omitempty"`
 	StartTime string    `json:"startTime,omitempty"`
 	Timestamp time.Time `json:"timestamp"`
+	// Estimated: lat, lon and bearing are where the bus should be now
+	// (position_estimate); gpsLat, gpsLon are its last GPS fix, taken at
+	// timestamp. Absent: lat, lon are the fix.
+	Estimated bool    `json:"estimated,omitempty"`
+	GPSLat    float64 `json:"gpsLat,omitempty"`
+	GPSLon    float64 `json:"gpsLon,omitempty"`
 }
 
 // BBox in degrees.
@@ -100,10 +106,13 @@ func (s *Source) Vehicles(f VehicleFilter) []VehicleInfo {
 	now := s.Now()
 	line := strings.TrimPrefix(f.Line, s.Prefix()+"_")
 	for k, v := range s.vehiclesAt(now) {
-		if !v.HasPos || (f.Box != nil && !f.Box.Contains(v.Lat, v.Lon)) {
+		if !v.HasPos {
 			continue
 		}
 		vi := s.vehicleInfo(k, v, now)
+		if f.Box != nil && !f.Box.Contains(vi.Lat, vi.Lon) {
+			continue
+		}
 		if (f.Route != "" && vi.RouteID != f.Route) || (f.Line != "" && !strings.EqualFold(vi.RouteShortName, line)) {
 			continue
 		}
@@ -123,6 +132,10 @@ func (s *Source) vehicleInfo(key string, v *live.Vehicle, now time.Time) Vehicle
 		CurrentStopSequence: v.Seq, CurrentStatus: v.Status, StopID: v.StopID, Timestamp: v.Timestamp.UTC(),
 		OccupancyStatus: v.Occupancy, OccupancyPercentage: v.OccupancyPercentage,
 		RouteID: v.Trip.RouteID, GTFSTripID: v.Trip.TripID, StartDate: v.Trip.StartDate, StartTime: v.Trip.StartTime}
+	if lat, lon, brg, ok := s.estimate(key, v, now); ok {
+		vi.GPSLat, vi.GPSLon = vi.Lat, vi.Lon
+		vi.Lat, vi.Lon, vi.Bearing, vi.Estimated = lat, lon, brg, true
+	}
 	f := s.st.feed
 	if f == nil {
 		return vi

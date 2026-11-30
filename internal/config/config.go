@@ -88,6 +88,10 @@ type Source struct {
 
 	Quirks Quirks `yaml:"quirks"`
 
+	// PositionEstimate places buses where they should be now rather than
+	// where their last GPS fix was (Rome's are about a minute old).
+	PositionEstimate PositionEstimate `yaml:"position_estimate"`
+
 	// Area, when set, is the source's area as [minLat, minLon, maxLat,
 	// maxLon] instead of the bounds of its stops: for a feed with a few
 	// far stops (STA's long-distance trains reach Calabria and Vienna)
@@ -202,6 +206,33 @@ type Quirks struct {
 	Ghosts    GhostQuirk     `yaml:"ghost_memory"`
 	Inference InferenceQuirk `yaml:"inference"`
 	DayOff    DayOffQuirk    `yaml:"day_off_times"`
+}
+
+// PositionEstimate: each bus's last GPS fix, taken at its own timestamp, is
+// moved along the trip's shape for the time since, stop to stop, at the
+// pace buses really keep between those two stops: the last ones through
+// there, else the usual pace at that hour on previous days, else the bus's
+// own recent speed. Off: buses are where the feed says, as before.
+type PositionEstimate struct {
+	Enabled bool `yaml:"enabled"`
+	// PushEvery: how often streams get the moved positions (they also get
+	// them whenever a feed changes).
+	PushEvery Duration `yaml:"push_every"`
+	// OffRouteMeters: a fix farther than this from the trip's shape (a
+	// detour, a wrong trip) is shown as it is.
+	OffRouteMeters float64 `yaml:"off_route_m"`
+	// TerminusMeters: a bus whose fix is within this distance of its first
+	// stop is waiting there: not moved until a fix shows it has left.
+	TerminusMeters float64 `yaml:"terminus_m"`
+	// RecentWindow and RecentBuses: the pace of the last RecentBuses buses
+	// between two stops within RecentWindow (median).
+	RecentWindow Duration `yaml:"recent_window"`
+	RecentBuses  int      `yaml:"recent_buses"`
+	// HistoryDays of stop-to-stop times kept for the usual pace per hour
+	// (under data_dir/state).
+	HistoryDays int `yaml:"history_days"`
+	// MaxAge: a fix older than this is shown as it is.
+	MaxAge Duration `yaml:"max_age"`
 }
 
 // DayOffQuirk: predicted times with the right time of day on the wrong day
@@ -331,6 +362,22 @@ func (c *Config) applyDefaults() {
 			s.Quirks.Ghosts.MaxStopsLeft = 2
 		}
 		def(&s.Quirks.DayOff.MaxDelay, 3*time.Hour)
+		pe := &s.PositionEstimate
+		def(&pe.PushEvery, 5*time.Second)
+		def(&pe.RecentWindow, 20*time.Minute)
+		def(&pe.MaxAge, 5*time.Minute)
+		if pe.OffRouteMeters == 0 {
+			pe.OffRouteMeters = 60
+		}
+		if pe.TerminusMeters == 0 {
+			pe.TerminusMeters = 50
+		}
+		if pe.RecentBuses == 0 {
+			pe.RecentBuses = 3
+		}
+		if pe.HistoryDays == 0 {
+			pe.HistoryDays = 7
+		}
 		q := &s.Quirks.Inference
 		def(&q.Turnaround, 3*time.Minute)
 		def(&q.MaxDelay, time.Hour)
@@ -388,6 +435,10 @@ func (c *Config) validate() error {
 			return fmt.Errorf("source %s: realtime.idle_after must be at least 1m", s.ID)
 		case rt.IdleAfter.Duration > 0 && rt.IdlePoll.Duration == 0:
 			return fmt.Errorf("source %s: realtime.idle_after needs idle_poll", s.ID)
+		}
+		if pe := s.PositionEstimate; pe.PushEvery.Duration < time.Second || pe.OffRouteMeters < 0 || pe.TerminusMeters < 0 ||
+			pe.RecentBuses < 0 || pe.HistoryDays < 0 || pe.RecentWindow.Duration < 0 || pe.MaxAge.Duration < 0 {
+			return fmt.Errorf("source %s: position_estimate: push_every must be at least 1s, the rest not negative", s.ID)
 		}
 		for _, r := range s.Routes {
 			switch {
