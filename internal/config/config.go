@@ -303,6 +303,10 @@ type InferenceQuirk struct {
 	// Keep only one inferred departure per line and terminus: the first on
 	// time one, else the first delayed one.
 	FirstOnly bool `yaml:"first_only"`
+	// Infer nothing for a line and terminus while one of its departures is
+	// live and has not left yet: that bus goes first, or is the one we would
+	// infer, with the operator's time.
+	NoneIfWaiting bool `yaml:"none_if_waiting"`
 }
 
 // Duration reads "90s", "15m" etc.

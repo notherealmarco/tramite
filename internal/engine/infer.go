@@ -50,17 +50,23 @@ func (s *Source) infer(now time.Time) map[TripDay]Inference {
 	for k, runs := range groups {
 		sort.Slice(runs, func(a, b int) bool { return runs[a].sched.Before(runs[b].sched) })
 		var needing []run
-		anyTimetable := false
+		anyTimetable, waiting := false, false
 		for _, r := range runs {
-			if vehTrip[r.td] != nil {
+			if v := vehTrip[r.td]; v != nil {
+				if seq, _, _ := s.currentStop(r.td, v, now); seq != 0 && seq <= f.StopTimes[f.Trips[r.td.Trip].First].Seq {
+					waiting = true // its bus is at the terminus
+				}
 				continue // its bus is already on it
+			}
+			if tus[r.td] != nil {
+				waiting = true
 			}
 			needing = append(needing, r)
 			if tus[r.td] == nil {
 				anyTimetable = true
 			}
 		}
-		if !anyTimetable {
+		if !anyTimetable || (q.NoneIfWaiting && waiting) {
 			continue
 		}
 		direction := int8(-1)

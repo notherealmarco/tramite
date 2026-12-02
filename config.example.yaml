@@ -103,6 +103,10 @@ sources:
         # as scheduled: beyond ~30 min they are no better than the timetable.
         max_wait: 30m
         first_only: true
+        # Nothing inferred for a line and terminus while one of its
+        # departures is live and not yet left: that bus goes first, or is the
+        # one we would infer, with the operator's time.
+        none_if_waiting: true
 
   # Cotral (Lazio regional buses) via BusOne, which builds the realtime
   # feeds from Cotral's data (no official GTFS-RT). Served as it comes: no

@@ -266,6 +266,44 @@ func TestFirstOnlyPrefersOnTime(t *testing.T) {
 	}
 }
 
+// None if waiting: a live departure not yet left (bus at the terminus, or a
+// forecast with no bus yet) stops any inference at that terminus; a bus
+// already on its way does not. Two buses come back to A (Y, Z), so without
+// the option one is left for a timetable departure in every case.
+func TestNoneIfWaiting(t *testing.T) {
+	cases := []struct {
+		name     string
+		tus      []g.TU
+		vehicles []g.VP
+		inferred bool
+	}{
+		{"nothing live at A", nil, nil, true},
+		{"bus waiting at A", nil, []g.VP{{Label: "X", Trip: "out2", Route: "60", Seq: 1, Status: stopped}}, false},
+		{"forecast without bus", []g.TU{{Trip: "out2", Updates: []g.STU{{Seq: 1, Stop: "A", Time: g.At(14, 50, 0)}}}}, nil, false},
+		{"bus on its way", nil, []g.VP{{Label: "X", Trip: "out1", Route: "60", Seq: 2, Status: transit}}, true},
+	}
+	for _, c := range cases {
+		for _, on := range []bool{true, false} {
+			fx := newFixture(t, true, false)
+			fx.src.Cfg.Quirks.Inference.NoneIfWaiting = on
+			fx.now = g.At(14, 40, 0)
+			fx.tripUpdates(append([]g.TU{
+				{Trip: "in2", Vehicle: "Y", Updates: []g.STU{{Seq: 3, Stop: "A", Time: g.At(14, 58, 0)}}},
+				{Trip: "in1", Vehicle: "Z", Updates: []g.STU{{Seq: 3, Stop: "A", Time: g.At(15, 0, 0)}}},
+			}, c.tus...)...)
+			fx.vehicles(append([]g.VP{
+				{Label: "Y", Trip: "in2", Route: "60", Dir: 1, Seq: 2, Status: transit},
+				{Label: "Z", Trip: "in1", Route: "60", Dir: 1, Seq: 2, Status: transit},
+			}, c.vehicles...)...)
+			b := fx.board("A")
+			got := b["out2"].DepartureTimestampReason == engine.ReasonInferred || b["out3"].DepartureTimestampReason == engine.ReasonInferred
+			if want := c.inferred || !on; got != want {
+				t.Errorf("%s (none_if_waiting %v): inferred at A %v, want %v", c.name, on, got, want)
+			}
+		}
+	}
+}
+
 func TestVehiclesByLineAndArea(t *testing.T) {
 	fx := newFixture(t, false, false)
 	fx.vehicles(

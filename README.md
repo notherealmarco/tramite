@@ -52,7 +52,9 @@ Many quirks have been added to workaround issues in the official feed of my city
     that should run it: one heading there (other direction) or one
     remembered there. On time, or late by the time the bus can be ready.
     Shown only when less than `max_wait` away at the stop; optionally only
-    the first per line and terminus.
+    the first per line and terminus, and optionally none while a departure
+    of the line from that terminus is live and has not left yet
+    (`none_if_waiting`).
 - **Position estimate** (`position_estimate`, per source, off by default):
   Rome's GPS fixes are about a minute old when clients see them (~40 s at
   publication, then kept until the bus's next fix), so buses are drawn a
