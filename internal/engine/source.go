@@ -587,3 +587,44 @@ func applyRouteOverrides(f *gtfs.Feed, overrides []config.RouteOverride) {
 		}
 	}
 }
+
+// currentStop: the stop bus v (running td) is at or heading to, as served:
+// its sequence, feed stop id and status. With the
+// current_stop_from_predictions quirk, the later of the position's stop
+// and the first stop td's trip update still predicts (skipped stops
+// aside): the positions feed lags the trip updates. Status is then
+// unknown (the position's is about the stop before).
+func (s *Source) currentStop(td TripDay, v *live.Vehicle, now time.Time) (seq int32, stopID, status string) {
+	seq, stopID, status = v.Seq, v.StopID, v.Status
+	if !s.Cfg.Quirks.CurrentStop.Enabled || s.st.feed == nil {
+		return
+	}
+	tu := s.tusAt(now)[td]
+	if tu == nil || tu.Trip.Canceled {
+		return
+	}
+	f := s.st.feed
+	sts := f.TripStops(td.Trip)
+	cur := -1 // the position's stop, by index
+	for i := range sts {
+		if v.Seq != 0 && sts[i].Seq == v.Seq {
+			cur = i
+			break
+		}
+	}
+	for _, u := range tu.Updates {
+		if u.Skipped {
+			continue
+		}
+		for i := max(cur, 0); i < len(sts); i++ {
+			if (u.Seq != 0 && u.Seq == sts[i].Seq) || (u.Seq == 0 && u.StopID == f.Stops[sts[i].Stop].ID) {
+				if i > cur {
+					seq, stopID, status = sts[i].Seq, f.Stops[sts[i].Stop].ID, ""
+				}
+				return
+			}
+		}
+		return // not on this trip, or behind the position's stop
+	}
+	return
+}

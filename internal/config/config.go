@@ -206,6 +206,18 @@ type Quirks struct {
 	Ghosts    GhostQuirk     `yaml:"ghost_memory"`
 	Inference InferenceQuirk `yaml:"inference"`
 	DayOff    DayOffQuirk    `yaml:"day_off_times"`
+	// CurrentStop: see CurrentStopQuirk.
+	CurrentStop CurrentStopQuirk `yaml:"current_stop_from_predictions"`
+}
+
+// CurrentStopQuirk: the positions feed lags the trip updates (Rome: about
+// 50 s), so for a while after a bus passes a stop it still says the bus is
+// heading there. A bus's current stop is then the later of its position's
+// stop and the first stop its trip update still predicts (skipped stops
+// aside). The position itself, and what Tramite works out from it (the
+// position estimate, ghost memory), keep the position's stop.
+type CurrentStopQuirk struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // PositionEstimate: each bus's last GPS fix, taken at its own timestamp, is

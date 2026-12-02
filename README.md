@@ -42,6 +42,10 @@ Many quirks have been added to workaround issues in the official feed of my city
     it is moved by whole days to the day nearest the timetable, or dropped
     if it is then still more than `max_delay` (default 3 h) away. Counted in
     `tramite_day_off_times_total`.
+  - `current_stop_from_predictions`: a bus's current stop (served
+    `currentStopSequence`, `stopId`) is the later of its position's stop and
+    the first stop its trip update still predicts, since the positions feed
+    lags the trip updates. The position estimate keeps the position's stop.
   - `ghost_memory`: buses that vanish from the feeds near the end of their
     trip are remembered for a while.
   - `inference`: a timetable-only departure from a terminus gets the bus

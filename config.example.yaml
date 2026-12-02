@@ -76,6 +76,12 @@ sources:
       day_off_times:
         enabled: true
         max_delay: 3h
+      # Rome's positions feed lags its trip updates by about 50 s: a bus
+      # that passed a stop is still "heading to" it. Its current stop is the
+      # later of its position's and the first stop still predicted (Nov
+      # 2026: right 57% of the time instead of 38%).
+      current_stop_from_predictions:
+        enabled: true
       # Buses vanish from Rome's feeds about a stop before the end of their
       # trip until the driver sets the next one (median 2.5 min, p95 13 min).
       ghost_memory:

@@ -596,3 +596,65 @@ func TestTripsByNumber(t *testing.T) {
 		t.Fatalf("after midnight: %+v", got)
 	}
 }
+
+// Rome's positions feed lags its trip updates: a bus that has left A is
+// still "at A" in its position while the trip update predicts from B on.
+// With current_stop_from_predictions it is served heading to B; it never
+// goes back behind its position's stop.
+func TestCurrentStopFromPredictions(t *testing.T) {
+	setup := func(on bool, seq uint32, updates ...g.STU) *fixture {
+		fx := newFixture(t, false, false)
+		fx.now = g.At(14, 34, 0)
+		fx.src.Cfg.Quirks.CurrentStop.Enabled = on
+		fx.tripUpdates(g.TU{Trip: "out1", Vehicle: "5039", Updates: updates})
+		fx.vehicles(g.VP{Label: "5039", Trip: "out1", Route: "60", Seq: seq, Status: stopped, Lat: 41.9, Lon: 12.5})
+		return fx
+	}
+	vehicle := func(fx *fixture) engine.VehicleInfo {
+		t.Helper()
+		vs := fx.src.Vehicles(engine.VehicleFilter{})
+		if len(vs) != 1 {
+			t.Fatalf("want 1 vehicle, got %d", len(vs))
+		}
+		return vs[0]
+	}
+	fromB := []g.STU{{Seq: 2, Stop: "B", Time: g.At(14, 40, 0)}, {Seq: 3, Stop: "C", Time: g.At(14, 50, 0)}}
+
+	fx := setup(true, 1, fromB...)
+	v := vehicle(fx)
+	if v.CurrentStopSequence != 2 || v.StopID != "it-Lazio-Rome_B" || v.CurrentStatus != "" || !*v.Started {
+		t.Fatalf("A dropped from the predictions: want heading to B, started; got seq %d stop %q status %q started %v",
+			v.CurrentStopSequence, v.StopID, v.CurrentStatus, *v.Started)
+	}
+	b := fx.board("B")["out1"]
+	if b.Vehicle == nil || b.Vehicle.CurrentStopSequence != 2 || !*b.Vehicle.Started {
+		t.Fatalf("board at B: want the bus heading to B, got %+v", b.Vehicle)
+	}
+	if _, ok := fx.board("A")["out1"]; ok {
+		t.Fatal("bus past A still listed at A")
+	}
+
+	// The trip update lags instead: the position's stop stays.
+	v = vehicle(setup(true, 2, g.STU{Seq: 1, Stop: "A", Time: g.At(14, 33, 0)}, fromB[0], fromB[1]))
+	if v.CurrentStopSequence != 2 || v.CurrentStatus != "STOPPED_AT" {
+		t.Fatalf("trip update behind the position: want seq 2 as fed, got %d %q", v.CurrentStopSequence, v.CurrentStatus)
+	}
+
+	// Waiting at A, A still predicted: still at A, not started.
+	v = vehicle(setup(true, 1, g.STU{Seq: 1, Stop: "A", Time: g.At(14, 33, 0)}, fromB[0]))
+	if v.CurrentStopSequence != 1 || *v.Started {
+		t.Fatalf("waiting at A: got seq %d started %v", v.CurrentStopSequence, *v.Started)
+	}
+
+	// By stop id alone (no sequence in the trip update).
+	v = vehicle(setup(true, 1, g.STU{Stop: "C", Time: g.At(14, 50, 0)}))
+	if v.CurrentStopSequence != 3 {
+		t.Fatalf("by stop id: want seq 3, got %d", v.CurrentStopSequence)
+	}
+
+	// Quirk off: as the positions feed says.
+	v = vehicle(setup(false, 1, fromB...))
+	if v.CurrentStopSequence != 1 || v.CurrentStatus != "STOPPED_AT" || *v.Started {
+		t.Fatalf("quirk off: got seq %d %q started %v", v.CurrentStopSequence, v.CurrentStatus, *v.Started)
+	}
+}

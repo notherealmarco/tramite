@@ -269,8 +269,9 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 	first := f.StopTimes[tr.First].Seq == st.Seq
 	v := s.vehTripAt(now)[td]
 	if v != nil {
-		started := v.Seq == 0 || v.Seq > f.StopTimes[tr.First].Seq
-		d.Vehicle = &VehicleRef{ID: v.Key, Started: &started, CurrentStopSequence: v.Seq, CurrentStatus: v.Status,
+		seq, _, status := s.currentStop(td, v, now)
+		started := seq == 0 || seq > f.StopTimes[tr.First].Seq
+		d.Vehicle = &VehicleRef{ID: v.Key, Started: &started, CurrentStopSequence: seq, CurrentStatus: status,
 			OccupancyStatus: v.Occupancy, OccupancyPercentage: v.OccupancyPercentage}
 		if v.HasPos {
 			d.Vehicle.Lat, d.Vehicle.Lon, d.Vehicle.Bearing = v.Lat, v.Lon, v.Bearing
@@ -280,7 +281,7 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 				d.Vehicle.Lat, d.Vehicle.Lon, d.Vehicle.Bearing, d.Vehicle.Estimated = lat, lon, brg, true
 			}
 		}
-		if v.Seq > st.Seq {
+		if seq > st.Seq {
 			visible = false // already past this stop
 		}
 	}

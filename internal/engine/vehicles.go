@@ -150,7 +150,9 @@ func (s *Source) vehicleInfo(key string, v *live.Vehicle, now time.Time) Vehicle
 			d := tr.Direction
 			vi.DirectionID = &d
 		}
-		started := v.Seq == 0 || v.Seq > f.StopTimes[tr.First].Seq
+		seq, stopID, status := s.currentStop(td, v, now)
+		vi.CurrentStopSequence, vi.StopID, vi.CurrentStatus = seq, stopID, status
+		started := seq == 0 || seq > f.StopTimes[tr.First].Seq
 		vi.Started = &started
 	} else if ri, ok := f.RouteIdx[v.Trip.RouteID]; ok {
 		r := &f.Routes[ri]
