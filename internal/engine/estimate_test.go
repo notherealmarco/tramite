@@ -262,3 +262,46 @@ func TestEstimateOnBoard(t *testing.T) {
 	}
 	t.Fatal("L1 not on the board")
 }
+
+// With a dwell the stop-to-stop time stays the same: the bus drives faster
+// and stands at the stop. Learned per stop, a stop where buses were seen
+// standing long gets a longer dwell (drawn towards the configured one while
+// it has few passages).
+func TestEstimateDwell(t *testing.T) {
+	setup := func(pe string) *estFixture {
+		fx := newEstFixture(t, true)
+		cfg, err := config.Parse([]byte(`sources: [{id: rome, static: {url: x}, position_estimate: ` + pe + `}]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fx.src.Cfg.PositionEstimate = cfg.Sources[0].PositionEstimate
+		// Bus 1 at 10 m/s: A1 to A2 takes 100 s. Its fixes are all over
+		// 30 m from a stop and not 60-100 m from one: nothing for the dwell.
+		for i, m := range []float64{850, 1150, 1450, 1750, 2050} {
+			fx.fix("1", "L1", 2, i*30, m, 0)
+		}
+		return fx
+	}
+	// A fixed 20 s: 1000 m in 80 s, 12.5 m/s.
+	fx := setup(`{enabled: true, dwell: 20s}`)
+	fx.fix("2", "L2", 3, 900, 1050, 0)
+	fx.fix("2", "L2", 3, 930, 1110, 0)
+	fx.at(990)
+	near(t, "60 s at 12.5 m/s", fx.bus("2"), 1860, 0)
+	fx.at(1010) // reached A2 after 71 s: standing there
+	near(t, "standing at A2", fx.bus("2"), 2000, 0)
+
+	// Learned: buses 1 and 3 passed A2; bus 3 was seen 40 s at it and 10 s
+	// in the stretches around it: (40 - 10*60/80) / 2 = 16.25 s a passage.
+	// Two passages, 5 to go by: 2/7 of it and 5/7 of the configured 10 s,
+	// 11.79 s.
+	fx = setup(`{enabled: true, dwell: 10s, dwell_per_stop: true, dwell_prior_passages: 5}`)
+	for _, f := range []struct{ sec, m int }{{600, 1920}, {610, 2000}, {640, 2000}, {650, 2080}} {
+		fx.fix("3", "L1", 4, f.sec, float64(f.m), 0)
+	}
+	fx.fix("2", "L2", 3, 900, 1050, 0)
+	fx.fix("2", "L2", 3, 930, 1110, 0)
+	fx.at(990)
+	dw := 16.25*2/7 + 10.0*5/7
+	near(t, "60 s with A2's learned dwell", fx.bus("2"), 1110+60*1000/(100-dw), 0)
+}

@@ -67,6 +67,11 @@ sources:
       recent_buses: 3
       history_days: 7       # usual pace per hour from these days
       max_age: 5m           # older fixes: shown as in the feed
+      # Buses stand at stops: as long as they do at each stop and time of
+      # day (learned), 15 s where not known yet.
+      dwell: 15s
+      dwell_per_stop: true
+      dwell_prior_passages: 20  # a stop's own value counts n/(n+20)
     quirks:
       # After midnight some of Rome's predictions have the right time on the
       # wrong day (a day late or early), on trips still counted in the day

@@ -68,6 +68,14 @@ Many quirks have been added to workaround issues in the official feed of my city
   shape, buses within `terminus_m` of their first stop (waiting), fixes
   older than `max_age`. Replayed on Rome's feeds (Nov 2026): 77 m from the
   real position instead of 248 m (median).
+  - Stops (`dwell`, `dwell_per_stop`): the stop-to-stop time stays the
+    same, but the bus drives faster and stands at each stop: `dwell`
+    everywhere, or with `dwell_per_stop` as long as buses stand at that stop
+    at that time of day, learned from where their fixes fall (kept in
+    `data/state/<source>/dwell`); a stop with few passages is drawn towards
+    `dwell` (`dwell_prior_passages`). A fix within `stop_radius_m` of a stop
+    is a bus standing there. Fixes more than `max_fix_gap` apart time
+    nothing.
 - **Route overrides** (`routes`, per source): what passengers call a line
   when it isn't its short name (`friendly_name`, e.g. Rome's `MEA` → `MA`),
   and its colors. Served as `routeFriendlyName`, `routeColor` and

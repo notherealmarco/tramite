@@ -26,13 +26,19 @@ import (
 //	TRAMITE_REPLAY=<raw/rome/vehicle_positions> TRAMITE_REPLAY_STATIC=<zip>
 //	TRAMITE_REPLAY_DAYS=2026-11-26,2026-11-27,2026-11-28 (the last is written)
 //	TRAMITE_REPLAY_OUT=<file.tsv>
+//	TRAMITE_REPLAY_ESTIMATE='{enabled: true, dwell: 10s}' (optional)
 func TestReplay(t *testing.T) {
 	raw := os.Getenv("TRAMITE_REPLAY")
 	if raw == "" {
 		t.Skip("TRAMITE_REPLAY not set")
 	}
 	days := strings.Split(os.Getenv("TRAMITE_REPLAY_DAYS"), ",")
-	cfg, err := config.Parse([]byte(`sources: [{id: rome, static: {url: x}, position_estimate: {enabled: true}}]`))
+	// TRAMITE_REPLAY_ESTIMATE: the position_estimate options (YAML flow map).
+	pe := os.Getenv("TRAMITE_REPLAY_ESTIMATE")
+	if pe == "" {
+		pe = "{enabled: true}"
+	}
+	cfg, err := config.Parse([]byte(`sources: [{id: rome, static: {url: x}, position_estimate: ` + pe + `}]`))
 	if err != nil {
 		t.Fatal(err)
 	}

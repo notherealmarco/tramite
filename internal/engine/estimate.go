@@ -38,7 +38,6 @@ import (
 
 const (
 	maxFixes    = 5    // fixes kept per bus, for its own speed
-	passGap     = 75   // s: fixes further apart don't time stop passages
 	trackGap    = 180  // s: after a longer gap, find the bus from its current stop again
 	paceMax     = 1800 // s: stop-to-stop times beyond this are not paces
 	maxSpeed    = 20.0 // m/s, for a bus's own speed
@@ -91,10 +90,14 @@ type paces struct {
 	// hist: median per hour of the day, [24] at any hour; NaN none.
 	hist     map[pair]*[25]float32
 	lastSave time.Time
+	// Dwell per stop (dwell.go): today's sums and the days before's.
+	dwToday map[dwellKey]*dwellSum
+	dwHist  map[dwellKey]dwellSum
 }
 
 func newPaces() *paces {
-	return &paces{recent: map[pair][]paceSample{}, ids: map[pair]int32{}, hist: map[pair]*[25]float32{}}
+	return &paces{recent: map[pair][]paceSample{}, ids: map[pair]int32{}, hist: map[pair]*[25]float32{},
+		dwToday: map[dwellKey]*dwellSum{}}
 }
 
 func (s *Source) estimating() bool { return s.Cfg.PositionEstimate.Enabled }
@@ -201,10 +204,18 @@ func (s *Source) trackVehicles() {
 		if n := len(tr.fixes); n > 0 {
 			prev := tr.last()
 			along = math.Max(along, prev.s)
-			if ts-prev.ts > passGap {
+			if gap := ts - prev.ts; gap > int64(cfg.MaxFixGap.Seconds()) {
 				tr.passOK = false
-			} else if along > prev.s {
-				s.timePassages(tr, dist, prev, trackFix{ts, along})
+			} else {
+				if cfg.DwellPerStop {
+					// Each fix stands for half the time to the next and
+					// from the one before.
+					s.learnDwellTime(td.Trip, dist, prev.s, prev.ts, float64(gap)/2)
+					s.learnDwellTime(td.Trip, dist, along, ts, float64(gap)/2)
+				}
+				if along > prev.s {
+					s.timePassages(tr, dist, prev, trackFix{ts, along})
+				}
 			}
 		}
 		tr.fixes = append(tr.fixes, trackFix{ts, along})
@@ -250,6 +261,9 @@ func (s *Source) timePassages(tr *track, dist []float32, a, b trackFix) {
 			continue
 		}
 		t := float64(a.ts) + (start-a.s)/(b.s-a.s)*float64(b.ts-a.ts)
+		if s.Cfg.PositionEstimate.DwellPerStop {
+			s.learnDwellPassage(tr.td.Trip, dist, k, int64(t))
+		}
 		if tr.passOK && tr.passK == k-1 {
 			s.addPace(s.segPair(tr.td.Trip, k-1), int64(t), t-tr.passT)
 		}
@@ -356,6 +370,17 @@ func (s *Source) estimate(key string, v *live.Vehicle, now time.Time) (lat, lon 
 	for k+1 < len(dist) && float64(dist[k+1]) <= pos {
 		k++
 	}
+	if cfg.Dwell.Duration > 0 || cfg.DwellPerStop {
+		// A fix at a stop on the way: the bus is standing there, on average
+		// half way through its dwell.
+		for _, j := range []int{k, k + 1} {
+			if j > 0 && j < len(dist)-1 && math.Abs(pos-float64(dist[j])) <= cfg.StopRadiusMeters {
+				pos, k = float64(dist[j]), j
+				left -= math.Min(left, s.dwellAt(td.Trip, j, now)/2)
+				break
+			}
+		}
+	}
 	for left > 0 && k+1 < len(dist) {
 		start, end := s.segStart(dist, k), float64(dist[k+1])
 		if end <= start {
@@ -366,7 +391,12 @@ func (s *Source) estimate(key string, v *live.Vehicle, now time.Time) (lat, lon 
 		if math.IsNaN(tt) {
 			break // nothing to go by: stays where it was seen
 		}
-		speed := (end - start) / math.Max(tt, 5)
+		// Standing at stop k+1 (not the last) takes part of the time.
+		stand := 0.0
+		if k+2 < len(dist) {
+			stand = math.Min(s.dwellAt(td.Trip, k+1, now), tt/2)
+		}
+		speed := (end - start) / math.Max(tt-stand, 5)
 		need := (end - pos) / speed
 		if left <= need {
 			pos += speed * left
@@ -375,6 +405,7 @@ func (s *Source) estimate(key string, v *live.Vehicle, now time.Time) (lat, lon 
 			left -= need
 			pos = end
 			k++
+			left -= math.Min(left, stand)
 		}
 	}
 	pos = math.Min(pos, float64(dist[len(dist)-1]))
@@ -407,11 +438,14 @@ func (s *Source) rollDay(day int) {
 	ps := s.st.paces
 	if ps.day != 0 {
 		s.savePaces(true)
+		s.saveDwell(true)
 	}
 	old := ps.day
 	ps.day, ps.today, ps.ids, ps.pairs = day, nil, map[pair]int32{}, nil
+	ps.dwToday = map[dwellKey]*dwellSum{}
 	if old == 0 {
 		s.loadToday(day) // saved before a restart
+		s.loadDwellToday(day)
 	}
 	go s.reloadHistory(day)
 }
@@ -423,6 +457,7 @@ func (s *Source) maybeSavePaces() {
 		return
 	}
 	s.savePaces(false)
+	s.saveDwell(false)
 }
 
 // savePaces writes today's paces (a copy, in the background unless sync).
@@ -526,10 +561,13 @@ func (s *Source) loadToday(day int) {
 // day, drops older files and swaps the result in.
 func (s *Source) reloadHistory(day int) {
 	hist := s.readHistory(day)
+	s.paceIO.Lock()
+	dw := s.readDwellHistory(day)
+	s.paceIO.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.st.paces != nil {
-		s.st.paces.hist = hist
+		s.st.paces.hist, s.st.paces.dwHist = hist, dw
 	}
 }
 

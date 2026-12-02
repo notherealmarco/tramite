@@ -245,6 +245,22 @@ type PositionEstimate struct {
 	HistoryDays int `yaml:"history_days"`
 	// MaxAge: a fix older than this is shown as it is.
 	MaxAge Duration `yaml:"max_age"`
+	// Dwell: time a bus stands at each stop on the way (0: none, it moves
+	// at an even pace from stop to stop). The stop-to-stop time stays the
+	// same: the bus drives faster between stops and stands at them.
+	Dwell Duration `yaml:"dwell"`
+	// StopRadiusMeters: with Dwell, a fix this close to a stop is a bus
+	// standing there: it stays for half a dwell before going on.
+	StopRadiusMeters float64 `yaml:"stop_radius_m"`
+	// DwellPerStop: how long buses stand at each stop, by time of day, is
+	// learned from the fixes (history_days kept); Dwell is the value for a
+	// stop not known yet. A stop with n passages gets n / (n +
+	// DwellPriorPassages) of its own value, the rest from Dwell.
+	DwellPerStop       bool `yaml:"dwell_per_stop"`
+	DwellPriorPassages int  `yaml:"dwell_prior_passages"`
+	// MaxFixGap: two fixes of a bus further apart than this time nothing
+	// (stop passages, dwell): the bus could have done anything between.
+	MaxFixGap Duration `yaml:"max_fix_gap"`
 }
 
 // DayOffQuirk: predicted times with the right time of day on the wrong day
@@ -378,6 +394,10 @@ func (c *Config) applyDefaults() {
 		def(&pe.PushEvery, 5*time.Second)
 		def(&pe.RecentWindow, 20*time.Minute)
 		def(&pe.MaxAge, 5*time.Minute)
+		def(&pe.MaxFixGap, 75*time.Second)
+		if pe.DwellPriorPassages == 0 {
+			pe.DwellPriorPassages = 20
+		}
 		if pe.OffRouteMeters == 0 {
 			pe.OffRouteMeters = 60
 		}
@@ -449,7 +469,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("source %s: realtime.idle_after needs idle_poll", s.ID)
 		}
 		if pe := s.PositionEstimate; pe.PushEvery.Duration < time.Second || pe.OffRouteMeters < 0 || pe.TerminusMeters < 0 ||
-			pe.RecentBuses < 0 || pe.HistoryDays < 0 || pe.RecentWindow.Duration < 0 || pe.MaxAge.Duration < 0 {
+			pe.RecentBuses < 0 || pe.HistoryDays < 0 || pe.RecentWindow.Duration < 0 || pe.MaxAge.Duration < 0 ||
+			pe.Dwell.Duration < 0 || pe.StopRadiusMeters < 0 || pe.DwellPriorPassages < 0 || pe.MaxFixGap.Duration < 0 {
 			return fmt.Errorf("source %s: position_estimate: push_every must be at least 1s, the rest not negative", s.ID)
 		}
 		for _, r := range s.Routes {
