@@ -212,23 +212,34 @@ func (s *Source) Departures(stopID string, n int, window time.Duration) (*Board,
 	}
 	now := s.Now()
 	out := []StopTime{}
+	late := s.Cfg.Quirks.LateBuses
+	vehTrip, tus := s.vehTripAt(now), s.tusAt(now)
 	for _, off := range []int{-1, 0} {
 		date := f.DateOf(now, off)
 		ds := f.ServiceDayStart(date)
 		lo := int32(now.Add(-lookback).Sub(ds) / time.Second)
 		hi := int32(now.Add(window).Sub(ds) / time.Second)
+		// From further back (late_buses), only trips with live data.
+		from := lo
+		if late.Enabled && late.Lookback.Duration > lookback {
+			from = int32(now.Add(-late.Lookback.Duration).Sub(ds) / time.Second)
+		}
 		idx := f.ByStop[stop]
-		i := sort.Search(len(idx), func(i int) bool { return f.StopTimes[idx[i]].Dep >= lo })
+		i := sort.Search(len(idx), func(i int) bool { return f.StopTimes[idx[i]].Dep >= from })
 		for ; i < len(idx) && f.StopTimes[idx[i]].Dep <= hi; i++ {
 			st := f.StopTimes[idx[i]]
 			tr := &f.Trips[st.Trip]
+			td := TripDay{st.Trip, date}
+			if st.Dep < lo && vehTrip[td] == nil && tus[td] == nil {
+				continue
+			}
 			if !f.Active(tr.Service, date) || st.Pickup == 1 {
 				continue
 			}
 			if last := f.LastStop(st.Trip); last.Seq == st.Seq {
 				continue // arrival at the end of the trip: nothing leaves
 			}
-			if d, ok := s.departure(TripDay{st.Trip, date}, st, now, window); ok {
+			if d, ok := s.departure(td, st, now, window); ok {
 				out = append(out, d)
 			}
 		}

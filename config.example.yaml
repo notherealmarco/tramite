@@ -114,6 +114,11 @@ sources:
       missing_bus:
         enabled: true
         after: 1m
+      # Stop boards look 90 min back by the timetable; trips with a bus or a
+      # forecast further back are on them too (buses over 90 min late).
+      late_buses:
+        enabled: true
+        lookback: 12h
 
   # Cotral (Lazio regional buses) via BusOne, which builds the realtime
   # feeds from Cotral's data (no official GTFS-RT). Served as it comes: no

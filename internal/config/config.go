@@ -210,6 +210,18 @@ type Quirks struct {
 	CurrentStop CurrentStopQuirk `yaml:"current_stop_from_predictions"`
 	// MissingBus: see MissingBusQuirk.
 	MissingBus MissingBusQuirk `yaml:"missing_bus"`
+	// LateBuses: see LateBusesQuirk.
+	LateBuses LateBusesQuirk `yaml:"late_buses"`
+}
+
+// LateBusesQuirk: a stop's board looks at the trips due there from 90
+// minutes ago on, by the timetable. A bus running later than that (Rome,
+// 2 Dec 2026: 60s 69 and 95 minutes late) was left off the board although
+// its live time is known. With this on, trips due there up to Lookback ago
+// are looked at too, but only those with a bus or a forecast on them.
+type LateBusesQuirk struct {
+	Enabled  bool     `yaml:"enabled"`
+	Lookback Duration `yaml:"lookback"`
 }
 
 // MissingBusQuirk: a timetable-only departure whose trip should have left

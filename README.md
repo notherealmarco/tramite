@@ -62,6 +62,11 @@ Many quirks have been added to workaround issues in the official feed of my city
     that won't come or one a bus makes under another trip id. Rome, 27-28
     Nov 2026: next to a live bus of the same line within 5 min, its own bus
     passed near its time 2-2.5% of the time. Clients may hide it there.
+  - `late_buses`: a stop's board looks at trips due there from 90 minutes
+    ago on (by the timetable); with this on, also those due up to
+    `lookback` ago that have a bus or a forecast, so a bus running over 90
+    minutes late is on the board (Rome, 2 Dec 2026: 60s 69 and 95 minutes
+    late were missing while on the map and in journeys).
 - **Position estimate** (`position_estimate`, per source, off by default):
   Rome's GPS fixes are about a minute old when clients see them (~40 s at
   publication, then kept until the bus's next fix), so buses are drawn a

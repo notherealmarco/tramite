@@ -377,6 +377,46 @@ func TestMissingBusNotWhenInferred(t *testing.T) {
 	}
 }
 
+// Late buses: a trip due at a stop more than 90 minutes ago by the
+// timetable is on the stop's board when it has a bus or a forecast and
+// late_buses is on; never without live data, never with the option off.
+func TestLateBusesOnTheBoard(t *testing.T) {
+	cases := []struct {
+		name    string
+		on      bool
+		tu, bus bool
+		onBoard bool
+	}{
+		{"forecast and bus", true, true, true, true},
+		{"forecast only", true, true, false, true},
+		{"option off", false, true, true, false},
+		{"no live data", true, false, false, false},
+	}
+	for _, c := range cases {
+		fx := newFixture(t, false, false)
+		fx.src.Cfg.Quirks.LateBuses.Enabled = c.on
+		fx.src.Cfg.Quirks.LateBuses.Lookback.Duration = 12 * time.Hour
+		fx.now = g.At(16, 20, 0) // out1 was due at B at 14:40, 100 minutes ago
+		var tus []g.TU
+		if c.tu {
+			tus = append(tus, g.TU{Trip: "out1", Updates: []g.STU{{Seq: 2, Stop: "B", Time: g.At(16, 25, 0)}}})
+		}
+		vs := []g.VP{{Label: "Z", Trip: "in2", Route: "60", Dir: 1, Seq: 3, Status: stopped}} // keeps the feed fresh
+		if c.bus {
+			vs = append(vs, g.VP{Label: "X", Trip: "out1", Route: "60", Seq: 2, Status: transit})
+		}
+		fx.vehicles(vs...)
+		fx.tripUpdates(tus...)
+		d, ok := fx.board("B")["out1"]
+		if ok != c.onBoard {
+			t.Errorf("%s: out1 on B's board %v, want %v", c.name, ok, c.onBoard)
+		}
+		if ok && !d.Departure.Equal(g.At(16, 25, 0)) {
+			t.Errorf("%s: out1 at %s, want its live 16:25", c.name, d.Departure.In(g.Rome))
+		}
+	}
+}
+
 func TestVehiclesByLineAndArea(t *testing.T) {
 	fx := newFixture(t, false, false)
 	fx.vehicles(
