@@ -107,6 +107,13 @@ sources:
         # departures is live and not yet left: that bus goes first, or is the
         # one we would infer, with the operator's time.
         none_if_waiting: true
+      # A timetable-only departure whose trip should have left its first stop
+      # over a minute ago, with no bus and no forecast, is NO_BUS: a bus
+      # about to pass would be on the feeds already (Nov 2026: next to a live
+      # bus of the line, its own bus passed near its time 2-2.5% of the time).
+      missing_bus:
+        enabled: true
+        after: 1m
 
   # Cotral (Lazio regional buses) via BusOne, which builds the realtime
   # feeds from Cotral's data (no official GTFS-RT). Served as it comes: no

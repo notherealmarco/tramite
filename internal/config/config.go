@@ -208,6 +208,20 @@ type Quirks struct {
 	DayOff    DayOffQuirk    `yaml:"day_off_times"`
 	// CurrentStop: see CurrentStopQuirk.
 	CurrentStop CurrentStopQuirk `yaml:"current_stop_from_predictions"`
+	// MissingBus: see MissingBusQuirk.
+	MissingBus MissingBusQuirk `yaml:"missing_bus"`
+}
+
+// MissingBusQuirk: a timetable-only departure whose trip should have left
+// its first stop more than After ago, with no bus and no forecast on it, is
+// marked NO_BUS instead of NO_RT_DATA. A bus going by now would be on the
+// feeds already, so such a time is either a run that won't come or a bus
+// that runs it under another trip (Rome, Nov 2026: its own bus passed near
+// its time 2-2.5% of the time). Clients may hide it next to a live bus of
+// the same line. Only while both feeds are fresh.
+type MissingBusQuirk struct {
+	Enabled bool     `yaml:"enabled"`
+	After   Duration `yaml:"after"`
 }
 
 // CurrentStopQuirk: the positions feed lags the trip updates (Rome: about

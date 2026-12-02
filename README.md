@@ -55,6 +55,13 @@ Many quirks have been added to workaround issues in the official feed of my city
     the first per line and terminus, and optionally none while a departure
     of the line from that terminus is live and has not left yet
     (`none_if_waiting`).
+  - `missing_bus`: a timetable-only departure whose trip should have left
+    its first stop more than `after` ago, with no bus and no forecast on it,
+    is `NO_BUS` instead of `NO_RT_DATA` (only while both feeds are fresh). A
+    bus about to pass would already be on the feeds: such a time is a run
+    that won't come or one a bus makes under another trip id. Rome, 27-28
+    Nov 2026: next to a live bus of the same line within 5 min, its own bus
+    passed near its time 2-2.5% of the time. Clients may hide it there.
 - **Position estimate** (`position_estimate`, per source, off by default):
   Rome's GPS fixes are about a minute old when clients see them (~40 s at
   publication, then kept until the bus's next fix), so buses are drawn a
@@ -163,6 +170,7 @@ gzipped when the client accepts it.
 | true | `PREDICTED` / `PROPAGATED` | false | live, bus waiting at the first stop |
 | true | `PREDICTED` / `PROPAGATED` | true | live, bus on its way |
 | false | `INFERRED` | | a known bus should run it; late when `departure` > `scheduledDeparture` |
+| false | `NO_BUS` | | timetable only, and the trip should have left its first stop already with no bus on it (`missing_bus`) |
 
 `PROPAGATED`: the delay of an earlier stop carried forward, to a stop the
 feed leaves out or marks as having no data (Rome: the last stop of nearly

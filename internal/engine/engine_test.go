@@ -304,6 +304,79 @@ func TestNoneIfWaiting(t *testing.T) {
 	}
 }
 
+// Missing bus: a timetable-only trip that should have left its first stop
+// over a minute ago with no bus and no forecast is NO_BUS, at every stop
+// and in the trip view; not when it has a bus, a forecast or an inferred
+// bus, not before it is due, not with the option off or a feed stale.
+func TestMissingBus(t *testing.T) {
+	other := g.VP{Label: "Z", Trip: "in1", Route: "60", Dir: 1, Seq: 2, Status: transit} // keeps the feed fresh
+	cases := []struct {
+		name     string
+		on       bool
+		fresh    bool
+		vehicles []g.VP
+		tus      []g.TU
+		noBus    bool
+	}{
+		{"no bus, no forecast", true, true, nil, nil, true},
+		{"option off", false, true, nil, nil, false},
+		{"feeds stale", true, false, nil, nil, false},
+		{"bus on it", true, true, []g.VP{{Label: "X", Trip: "out2", Route: "60", Seq: 1, Status: stopped}}, nil, false},
+		{"forecast", true, true, nil, []g.TU{{Trip: "out2", Updates: []g.STU{{Seq: 2, Stop: "B", Time: g.At(15, 0, 0)}}}}, false},
+	}
+	for _, c := range cases {
+		fx := newFixture(t, false, false)
+		fx.src.Cfg.Quirks.MissingBus.Enabled = c.on
+		fx.src.Cfg.Quirks.MissingBus.After.Duration = time.Minute
+		fx.now = g.At(14, 51, 0) // out2 left A at 14:49, out3 leaves at 15:05
+		if c.fresh {
+			fx.vehicles(append([]g.VP{other}, c.vehicles...)...)
+			fx.tripUpdates(c.tus...)
+		}
+		b := fx.board("B")
+		if got := b["out2"].DepartureTimestampReason; (got == engine.ReasonNoBus) != c.noBus {
+			t.Errorf("%s: out2 at B %s, want NO_BUS %v", c.name, got, c.noBus)
+		}
+		if r := b["out3"].DepartureTimestampReason; r != engine.ReasonNoRT {
+			t.Errorf("%s: out3 not due yet, got %s", c.name, r)
+		}
+		if c.noBus {
+			v, err := fx.src.Trip("20261113_14:49_it-Lazio-Rome_out2", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, st := range v.StopTimes {
+				if st.DepartureTimestampReason != engine.ReasonNoBus || !st.Departure.Equal(st.ScheduledDeparture) {
+					t.Errorf("trip view stop %d: %s %s", i, st.DepartureTimestampReason, st.Departure)
+				}
+			}
+		}
+	}
+	// Within After of its start: still timetable.
+	fx := newFixture(t, false, false)
+	fx.src.Cfg.Quirks.MissingBus.Enabled = true
+	fx.src.Cfg.Quirks.MissingBus.After.Duration = time.Minute
+	fx.now = g.At(14, 49, 30)
+	fx.vehicles(other)
+	fx.tripUpdates()
+	if r := fx.board("B")["out2"].DepartureTimestampReason; r != engine.ReasonNoRT {
+		t.Errorf("30 s after its start: got %s", r)
+	}
+}
+
+// An inferred departure (a known bus should run it) stays INFERRED even when
+// its timetable start has passed.
+func TestMissingBusNotWhenInferred(t *testing.T) {
+	fx := newFixture(t, true, false)
+	fx.src.Cfg.Quirks.MissingBus.Enabled = true
+	fx.now = g.At(14, 49, 30)
+	fx.tripUpdates(g.TU{Trip: "in2", Vehicle: "Y", Updates: []g.STU{{Seq: 3, Stop: "A", Time: g.At(14, 52, 0)}}})
+	fx.vehicles(g.VP{Label: "Y", Trip: "in2", Route: "60", Dir: 1, Seq: 2, Status: transit})
+	if r := fx.board("B")["out2"].DepartureTimestampReason; r != engine.ReasonInferred {
+		t.Fatalf("out2: want INFERRED, got %s", r)
+	}
+}
+
 func TestVehiclesByLineAndArea(t *testing.T) {
 	fx := newFixture(t, false, false)
 	fx.vehicles(

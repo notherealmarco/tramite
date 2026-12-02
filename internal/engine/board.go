@@ -13,14 +13,16 @@ import (
 	"git.marcorealacci.me/marcorealacci/tramite/internal/live"
 )
 
-// Why a departure time is what it is. The first five are MOTIS's
-// TimestampReason values; INFERRED is ours: no forecast, but a known bus
-// should run it (see infer).
+// Why a departure time is what it is. The first ones are MOTIS's
+// TimestampReason values; ours: INFERRED, no forecast but a known bus should
+// run it (see infer); NO_BUS, timetable only and the trip should have left
+// its first stop already with no bus on it (see MissingBusQuirk).
 const (
 	ReasonNoRT       = "NO_RT_DATA"
 	ReasonPredicted  = "PREDICTED"
 	ReasonPropagated = "PROPAGATED"
 	ReasonInferred   = "INFERRED"
+	ReasonNoBus      = "NO_BUS"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -304,12 +306,15 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 		}
 	}
 	if !d.RealTime {
-		if in, ok := s.inferredAt(now)[td]; ok {
+		in, inferred := s.inferredAt(now)[td]
+		if inferred {
 			t := sched.Add(in.Delay)
 			if t.Sub(now) <= s.Cfg.Quirks.Inference.MaxWait.Duration {
 				d.Departure, d.DepartureTimestampReason = t.UTC(), ReasonInferred
 				d.Vehicle = &VehicleRef{ID: in.Vehicle}
 			}
+		} else if v == nil && s.missingBus(td, now) {
+			d.DepartureTimestampReason = ReasonNoBus
 		}
 	}
 	// The arrival moves with the departure (same delay).
@@ -320,6 +325,19 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 		visible = false
 	}
 	return d, visible
+}
+
+// missingBus: trip td should have left its first stop more than
+// MissingBus.After ago, both feeds are fresh, and neither has it (the
+// caller has checked there is no bus on it and no inferred one).
+func (s *Source) missingBus(td TripDay, now time.Time) bool {
+	q := s.Cfg.Quirks.MissingBus
+	if !q.Enabled || !s.vehiclesFresh(now) || !s.tusFresh(now) || s.st.tus[td] != nil {
+		return false
+	}
+	f := s.st.feed
+	start := s.sched(td.Date, f.StopTimes[f.Trips[td.Trip].First].Dep)
+	return now.Sub(start) > q.After.Duration
 }
 
 // TripAt is one trip's row at one stop, whether or not a board would list
