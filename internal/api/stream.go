@@ -24,9 +24,10 @@ import (
 // Topics, written as in the POST body (and accepted as query parameters of
 // GET /v1/stream for a first set):
 //
-//	departures=<stop>[,<n>][,trip=<trip>[,line=<line>]]
-//	                                         a stop's departures; with trip=, that trip's row only
-//	                                         (line= helps match a trip id from another timetable version)
+//	departures=<stop>[,<n>][,window=<duration>][,trip=<trip>[,line=<line>]]
+//	                                         a stop's board (n= and window= as in the GET endpoint);
+//	                                         with trip=, that trip's row only (line= helps match a
+//	                                         trip id from another timetable version)
 //	line=<prefix>_<number>                   buses of a line (every route with that short name)
 //	route=<prefix>_<route_id>                buses of one GTFS route
 //	bbox=<minLat>,<minLon>,<maxLat>,<maxLon> buses in an area (all sources)
@@ -54,12 +55,14 @@ func (a *API) parseTopic(name string) (*topic, error) {
 	switch kind {
 	case "departures":
 		parts := strings.Split(v, ",")
-		stop, n, trip, line := parts[0], "", "", ""
+		stop, n, window, trip, line := parts[0], "", "", "", ""
 		for _, p := range parts[1:] {
 			if t, ok := strings.CutPrefix(p, "trip="); ok {
 				trip = t
 			} else if l, ok := strings.CutPrefix(p, "line="); ok {
 				line = l
+			} else if w, ok := strings.CutPrefix(p, "window="); ok {
+				window = w
 			} else {
 				n = p
 			}
@@ -69,12 +72,12 @@ func (a *API) parseTopic(name string) (*topic, error) {
 			return nil, fmt.Errorf("topic %q: no source covers this stop", name)
 		}
 		if trip == "" {
-			if _, _, err := boardParams(n, ""); err != nil {
+			if _, _, err := boardParams(n, window); err != nil {
 				return nil, fmt.Errorf("topic %q: %w", name, err)
 			}
 		}
 		return &topic{name: name, kind: "departures", source: s.Cfg.ID,
-			compute: func() (any, error) { return a.board(s, stop, trip, line, n, "") }}, nil
+			compute: func() (any, error) { return a.board(s, stop, trip, line, n, window) }}, nil
 	case "trip":
 		parts := strings.Split(v, ",")
 		trip, line, stop := parts[0], "", ""

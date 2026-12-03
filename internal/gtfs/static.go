@@ -88,7 +88,8 @@ type Feed struct {
 	StopIdx  map[string]int32
 	RouteIdx map[string]int32
 	TripIdx  map[string]int32
-	// ByStop[stop] lists stop time indices at that stop, by departure time.
+	// ByStop[stop] lists stop time indices at that stop, by the time a trip
+	// is there (see At).
 	ByStop [][]int32
 	RunIdx map[RunKey]int32
 	// Starts lists every trip by its first departure time.
@@ -380,7 +381,7 @@ func (f *Feed) loadStopTimes(file *zip.File, stopIdx map[string]int32, withDist 
 		f.ByStop[st[i].Stop] = append(f.ByStop[st[i].Stop], int32(i))
 	}
 	for _, idx := range f.ByStop {
-		sort.Slice(idx, func(a, b int) bool { return st[idx[a]].Dep < st[idx[b]].Dep })
+		sort.Slice(idx, func(a, b int) bool { return f.At(st[idx[a]]) < f.At(st[idx[b]]) })
 	}
 	for i := range f.Trips {
 		t := &f.Trips[i]
@@ -418,6 +419,18 @@ func (f *Feed) StartDep(t int32) int32 { return f.StopTimes[f.Trips[t].First].De
 func (f *Feed) LastStop(t int32) StopTime {
 	tr := &f.Trips[t]
 	return f.StopTimes[tr.First+tr.Count-1]
+}
+
+// IsLast tells whether st is its trip's final stop time.
+func (f *Feed) IsLast(st StopTime) bool { return f.LastStop(st.Trip).Seq == st.Seq }
+
+// At is when st's trip is at its stop (seconds from service day start): its
+// departure, or its arrival where the trip ends (nothing leaves there).
+func (f *Feed) At(st StopTime) int32 {
+	if f.IsLast(st) {
+		return st.Arr
+	}
+	return st.Dep
 }
 
 // Active tells whether a service runs on date (yyyymmdd).

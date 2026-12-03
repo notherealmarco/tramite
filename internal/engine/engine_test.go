@@ -1,6 +1,9 @@
 package engine_test
 
 import (
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +80,32 @@ func (fx *fixture) board(stop string) map[string]engine.StopTime {
 	return out
 }
 
+// order returns the trips on stop's board within window, in its order.
+func (fx *fixture) order(stop string, window time.Duration) []string {
+	fx.t.Helper()
+	b, err := fx.src.Departures(stop, 50, window)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	var ids []string
+	for _, d := range b.StopTimes {
+		ids = append(ids, d.GTFSTripID)
+	}
+	return ids
+}
+
+// timetable swaps in Line60 with its stop_times.txt edited by r.
+func (fx *fixture) timetable(r *strings.Replacer) {
+	fx.t.Helper()
+	files := maps.Clone(g.Line60)
+	files["stop_times.txt"] = r.Replace(files["stop_times.txt"])
+	f, err := gtfs.Load(g.Zip(files), nil, "v2")
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	fx.src.SetStatic(f)
+}
+
 func TestBoardTripShortName(t *testing.T) {
 	fx := newFixture(t, false, false)
 	fx.now = g.At(14, 30, 0)
@@ -89,8 +118,8 @@ func TestBoardTripShortName(t *testing.T) {
 func TestBoardTimetableOnly(t *testing.T) {
 	fx := newFixture(t, false, false)
 	b := fx.board("A")
-	if len(b) != 3 {
-		t.Fatalf("want out1..out3 (trips ending at A have no departure), got %v", keys(b))
+	if len(b) != 4 {
+		t.Fatalf("want out1..out3 and in2's arrival (in1 arrived at 14:25), got %v", keys(b))
 	}
 	d := b["out1"]
 	if d.DepartureTimestampReason != engine.ReasonNoRT || d.RealTime || !d.Departure.Equal(g.At(14, 33, 0)) {
@@ -100,7 +129,7 @@ func TestBoardTimetableOnly(t *testing.T) {
 		t.Fatalf("Transitous ids: %s %s", d.TripID, d.TripFrom.StopID)
 	}
 	// Transitous-prefixed stop id works too.
-	if len(fx.board("it-Lazio-Rome_A")) != 3 {
+	if len(fx.board("it-Lazio-Rome_A")) != 4 {
 		t.Fatal("prefixed stop id not accepted")
 	}
 }
@@ -140,8 +169,8 @@ func TestPredictedPropagatedPassed(t *testing.T) {
 	if b.DepartureTimestampReason != engine.ReasonPropagated || !b.Departure.Equal(g.At(14, 45, 0)) {
 		t.Fatalf("B: want 14:45 propagated, got %s %s", b.DepartureTimestampReason, b.Departure.In(g.Rome))
 	}
-	if _, ok := fx.board("C")["out1"]; ok {
-		t.Fatal("C is the end of out1: nothing departs")
+	if c := fx.board("C")["out1"]; !c.Departure.IsZero() || c.DepartureTimestampReason != engine.ReasonPropagated || !c.Arrival.Equal(g.At(14, 55, 0)) {
+		t.Fatalf("C is the end of out1: want its arrival only, 14:55 propagated, got %+v", c)
 	}
 	fx.tripUpdates(g.TU{Trip: "out1", Updates: []g.STU{{Seq: 2, Stop: "B", Time: g.At(14, 45, 0)}}})
 	if _, ok := fx.board("A")["out1"]; ok {
@@ -417,6 +446,115 @@ func TestLateBusesOnTheBoard(t *testing.T) {
 	}
 }
 
+// Where a trip ends nothing leaves: the stop's board lists the trip's
+// arrival, without departure fields, timed like any other stop (live,
+// propagated, timetable) and with the trip's bus and state.
+func TestBoardListsArrivalsWhereTripsEnd(t *testing.T) {
+	fx := newFixture(t, false, false)
+	fx.now = g.At(14, 34, 0)
+	fx.tripUpdates(g.TU{Trip: "out1", Vehicle: "5039", Updates: []g.STU{{Seq: 2, Stop: "B", Time: g.At(14, 45, 0)}}})
+	fx.vehicles(g.VP{Label: "5039", Trip: "out1", Route: "60", Seq: 2, Status: transit, Lat: 41.905, Lon: 12.505})
+	b := fx.board("C")
+	c, ok := b["out1"]
+	if !ok {
+		t.Fatalf("out1 ends at C: want its arrival on C's board, got %v", keys(b))
+	}
+	if !c.Departure.IsZero() || !c.ScheduledDeparture.IsZero() {
+		t.Fatalf("arrival only: departure %s, scheduled %s", c.Departure, c.ScheduledDeparture)
+	}
+	if !c.Arrival.Equal(g.At(14, 55, 0)) || !c.ScheduledArrival.Equal(g.At(14, 50, 0)) || !c.At().Equal(c.Arrival) || !c.RealTime ||
+		c.DepartureTimestampReason != engine.ReasonPropagated || c.Vehicle == nil || c.Vehicle.ID != "5039" {
+		t.Fatalf("out1 at C: want 14:55 propagated with 5039, got %+v %+v", c, c.Vehicle)
+	}
+	if o2 := b["out2"]; !o2.Departure.IsZero() || !o2.Arrival.Equal(g.At(15, 6, 0)) || o2.DepartureTimestampReason != engine.ReasonNoRT {
+		t.Fatalf("out2 at C: want its timetable arrival 15:06, got %+v", o2)
+	}
+	// The trip view keeps all four times at the last stop.
+	v, err := fx.src.Trip("20261113_14:33_it-Lazio-Rome_out1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := v.StopTimes[2]; !last.ScheduledDeparture.Equal(g.At(14, 50, 0)) || !last.Departure.Equal(g.At(14, 55, 0)) {
+		t.Fatalf("trip view at C: %+v", last)
+	}
+
+	// A prediction for C itself; out2 should have left A at 14:49 and has
+	// no bus: NO_BUS at its end too.
+	fx.src.Cfg.Quirks.MissingBus.Enabled = true
+	fx.src.Cfg.Quirks.MissingBus.After.Duration = time.Minute
+	fx.now = g.At(14, 51, 0)
+	fx.tripUpdates(g.TU{Trip: "out1", Vehicle: "5039", Updates: []g.STU{{Seq: 3, Stop: "C", Time: g.At(14, 54, 0)}}})
+	fx.vehicles(g.VP{Label: "5039", Trip: "out1", Route: "60", Seq: 3, Status: transit, Lat: 41.915, Lon: 12.515})
+	b = fx.board("C")
+	if c := b["out1"]; c.DepartureTimestampReason != engine.ReasonPredicted || !c.Arrival.Equal(g.At(14, 54, 0)) {
+		t.Fatalf("out1 at C: want predicted 14:54, got %+v", c)
+	}
+	if r := b["out2"].DepartureTimestampReason; r != engine.ReasonNoBus {
+		t.Fatalf("out2 at C: want NO_BUS, got %s", r)
+	}
+	// Gone 30 s after its arrival.
+	fx.now = g.At(14, 54, 31)
+	fx.tripUpdates(g.TU{Trip: "out1", Vehicle: "5039", Updates: []g.STU{{Seq: 3, Stop: "C", Time: g.At(14, 54, 0)}}})
+	if _, ok := fx.board("C")["out1"]; ok {
+		t.Fatal("out1 arrived at C at 14:54: still listed")
+	}
+}
+
+// Window, order, "gone" and lookback go by the arrival where a trip ends,
+// also when the timetable has a later departure there: in2 reaches A at
+// 14:40 and "leaves" at 14:50.
+func TestArrivalRowsGoByTheArrival(t *testing.T) {
+	fx := newFixture(t, false, false)
+	fx.timetable(strings.NewReplacer("in2,14:40:00,14:40:00,A,3", "in2,14:40:00,14:50:00,A,3"))
+	fx.now = g.At(14, 30, 0)
+	if got := fx.order("A", time.Hour); !slices.Equal(got, []string{"out1", "in2", "out2", "out3"}) {
+		t.Errorf("A: %v, want in2 at its arrival, before out2 (14:49)", got)
+	}
+	if got := fx.order("A", 15*time.Minute); !slices.Equal(got, []string{"out1", "in2"}) {
+		t.Errorf("A within 15 min (to 14:45): %v, want in2 in", got)
+	}
+	// Live: in2 reaches A at 14:52, after out2, past a 20 min window.
+	fx.tripUpdates(g.TU{Trip: "in2", Updates: []g.STU{{Seq: 3, Stop: "A", Time: g.At(14, 52, 0)}}})
+	if got := fx.order("A", time.Hour); !slices.Equal(got, []string{"out1", "out2", "in2", "out3"}) {
+		t.Errorf("in2 at 14:52: %v", got)
+	}
+	if got := fx.order("A", 20*time.Minute); !slices.Equal(got, []string{"out1", "out2"}) {
+		t.Errorf("in2 at 14:52, window to 14:50: %v", got)
+	}
+	// Gone 30 s after the arrival, whatever the departure says.
+	fx.now = g.At(14, 41, 0)
+	fx.tripUpdates()
+	if got := fx.order("A", time.Hour); slices.Contains(got, "in2") {
+		t.Errorf("in2 arrived at 14:40, still listed at 14:41: %v", got)
+	}
+	// Arrived 100 min ago by the timetable (its departure, 90 min ago, would
+	// be within the board's lookback): listed only with a forecast and
+	// late_buses on.
+	fx.now = g.At(16, 20, 0)
+	for _, on := range []bool{false, true} {
+		fx.src.Cfg.Quirks.LateBuses.Enabled = on
+		fx.src.Cfg.Quirks.LateBuses.Lookback.Duration = 12 * time.Hour
+		fx.tripUpdates(g.TU{Trip: "in2", Updates: []g.STU{{Seq: 3, Stop: "A", Time: g.At(16, 25, 0)}}})
+		if got := slices.Contains(fx.order("A", time.Hour), "in2"); got != on {
+			t.Errorf("late_buses %v: in2 listed %v", on, got)
+		}
+	}
+}
+
+// Nobody gets on where a trip ends, so its pickup_type there doesn't
+// matter; a trip that lets nobody off there (drop_off_type 1) is not listed.
+func TestArrivalRowsDropOff(t *testing.T) {
+	fx := newFixture(t, false, false)
+	fx.timetable(strings.NewReplacer(
+		"stop_sequence\n", "stop_sequence,pickup_type,drop_off_type\n",
+		"out1,14:50:00,14:50:00,C,3", "out1,14:50:00,14:50:00,C,3,1,0",
+		"out2,15:06:00,15:06:00,C,3", "out2,15:06:00,15:06:00,C,3,0,1",
+	))
+	if got := fx.order("C", time.Hour); !slices.Equal(got, []string{"out1", "out3"}) {
+		t.Fatalf("C: %v, want out1 (no pickup at its end) and out3, not out2 (no drop-off)", got)
+	}
+}
+
 func TestVehiclesByLineAndArea(t *testing.T) {
 	fx := newFixture(t, false, false)
 	fx.vehicles(
@@ -543,7 +681,8 @@ func TestTripAtStop(t *testing.T) {
 	}
 	// At the end of the trip: the arrival, from the prediction.
 	c, _ := fx.src.TripAt("it-Lazio-Rome_C", "20261113_14:33_it-Lazio-Rome_out1", "")
-	if len(c.StopTimes) != 1 || !c.StopTimes[0].Arrival.Equal(g.At(14, 53, 0)) || c.StopTimes[0].DepartureTimestampReason != engine.ReasonPredicted {
+	if len(c.StopTimes) != 1 || !c.StopTimes[0].Arrival.Equal(g.At(14, 53, 0)) || !c.StopTimes[0].Departure.IsZero() ||
+		c.StopTimes[0].DepartureTimestampReason != engine.ReasonPredicted {
 		t.Fatalf("row at C: %+v", c.StopTimes)
 	}
 	// A trip that doesn't stop there: no row. Unknown trip: not found.

@@ -126,8 +126,8 @@ Tramite finds the source from the prefix; an id no source covers is a 404.
 | Endpoint | |
 |---|---|
 | `GET /v1/sources` | what Tramite covers (`idPrefix` per source, `bbox` of its stops), timetable version, feed freshness |
-| `GET /v1/stops/{stop}/departures?n=20&window=2h` | a stop's departures |
-| `GET /v1/stops/{stop}/departures?trip={trip}[&line={line}]` | one trip's row at that stop, whatever its state (bus already past, departure gone): for following a ride. A trip id from another timetable version is matched by run (its date and start minute, the stop, and `line` when given) |
+| `GET /v1/stops/{stop}/departures?n=20&window=2h` | a stop's board: its departures, and the arrivals of the trips that end there (see [Arrivals](#arrivals)) |
+| `GET /v1/stops/{stop}/departures?trip={trip}[&line={line}]` | one trip's row at that stop, whatever its state (bus already past, departure gone): for following a ride; at the stop where the trip ends, its arrival. A trip id from another timetable version is matched by run (its date and start minute, the stop, and `line` when given) |
 | `GET /v1/trips?number={number}[&source={id}]` | today's runs with that trip number (`trip_short_name`, e.g. a train number), and yesterday's still running; each a whole trip as below |
 | `GET /v1/trips/{trip}[?line={line}&stop={stop}]` | a whole trip: every stop in order with its times, and its bus. `stop` (a stop it calls at) and `line` let a trip id from another timetable version be matched by run; without `stop` such an id is a 404 |
 | `GET /v1/lines/{line}/vehicles` | live buses of a line |
@@ -154,7 +154,7 @@ Topics:
 
 | Topic | Event | Data |
 |---|---|---|
-| `departures=<stop>[,<n>]` | `departures` | the stop's board |
+| `departures=<stop>[,<n>][,window=<duration>]` | `departures` | the stop's board; `n` and `window` (in any order) as in the GET endpoint, same defaults and limits |
 | `departures=<stop>,trip=<trip>[,line=<line>]` | `departures` | that trip's row at the stop |
 | `trip=<trip>[,line=<line>][,stop=<stop>]` | `trip` | the whole trip |
 | `line=<line>` / `route=<route>` | `vehicles` | buses of a line / route |
@@ -183,6 +183,23 @@ every trip). For `INFERRED`,
 `vehicle.id` is the bus expected to run the departure. Live buses also come
 with their position (`vehicle.lat`, `lon`, `bearing`, `timestamp`). Each row
 has `arrival`/`scheduledArrival` too (same delay as the departure).
+
+#### Arrivals
+
+A board also lists the trips that end at the stop, for whoever gets off
+there. Nothing leaves, so such a row has `arrival` and `scheduledArrival`
+(live, propagated or inferred as at any other stop, else the timetable) and
+no `departure` or `scheduledDeparture`: both fields are absent from the
+JSON. Every other field is as on a departure's row: `realTime` and
+`departureTimestampReason` (table above) are about the arrival; `vehicle`,
+`cancelled` and `NO_BUS` come from the trip's state as at its other stops.
+The board's window, its 90-minute lookback (and `late_buses`' longer one),
+its order and when a row is gone (30 s after its time) go by the time at
+the stop: the departure, or the arrival on such a row. A trip whose last
+stop lets nobody off (`drop_off_type` 1) is not listed there; its
+`pickup_type` there doesn't matter. A trip's row at its last stop
+(`?trip=`, topic `departures=…,trip=…`) is its arrival the same way. The
+whole trip (`/v1/trips/{trip}`) keeps all four times at every stop.
 
 `tripShortName` (departures, trips, vehicles; absent when empty) is the
 feed's `trip_short_name`, as MOTIS names it: the train number on

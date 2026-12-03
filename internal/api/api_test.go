@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -193,11 +194,13 @@ func TestStreamTopics(t *testing.T) {
 		t.Fatalf("after change: %s", d)
 	}
 	for body, want := range map[string]int{
-		`{"add":["nope=1"]}`:          400,
-		`{"add":["trip=zz_1"]}`:       400,
-		`{"add":["trip=rome_1,x=1"]}`: 400,
-		`{"add":["departures=zz_A"]}`: 400,
-		`not json`:                    400,
+		`{"add":["nope=1"]}`:                         400,
+		`{"add":["trip=zz_1"]}`:                      400,
+		`{"add":["trip=rome_1,x=1"]}`:                400,
+		`{"add":["departures=zz_A"]}`:                400,
+		`{"add":["departures=rome_A,window=soon"]}`:  400,
+		`{"add":["departures=rome_A,3,window=25h"]}`: 400,
+		`not json`: 400,
 	} {
 		if c := post(body); c != want {
 			t.Errorf("%s: got %d want %d", body, c, want)
@@ -207,6 +210,113 @@ func TestStreamTopics(t *testing.T) {
 	r.Body.Close()
 	if r.StatusCode != 404 {
 		t.Fatalf("unknown stream: %d", r.StatusCode)
+	}
+}
+
+// The departures topic takes window= as the GET endpoint does, in any order
+// with n; without it the default window. A bad window is refused.
+func TestStreamDeparturesWindow(t *testing.T) {
+	srv, _, _ := setup(t)
+	// 14:30: out1 reaches C at 14:50, out2 at 15:06, out3 at 15:22; at A
+	// out1 leaves at 14:33, in2 arrives at 14:40, out2 leaves at 14:49.
+	want := map[string][]string{
+		"departures=rome_C,window=25m":   {"out1"},
+		"departures=rome_C":              {"out1", "out2", "out3"},
+		"departures=rome_A,3,window=15m": {"out1", "in2"},
+		"departures=rome_A,window=15m,3": {"out1", "in2"},
+		"departures=rome_A,3":            {"out1", "in2", "out2"},
+	}
+	q := url.Values{}
+	for name := range want {
+		stop, _ := strings.CutPrefix(name, "departures=")
+		q.Add("departures", stop)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/stream?"+q.Encode(), nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got := map[string][]string{}
+	sc := bufio.NewScanner(resp.Body)
+	for len(got) < len(want) && sc.Scan() {
+		d, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var e struct {
+			Topic string
+			Data  *engine.Board
+		}
+		if json.Unmarshal([]byte(d), &e); e.Data == nil {
+			continue // hello
+		}
+		ids := []string{}
+		for _, st := range e.Data.StopTimes {
+			ids = append(ids, st.GTFSTripID)
+		}
+		got[e.Topic] = ids
+	}
+	for name, ids := range want {
+		if !slices.Equal(got[name], ids) {
+			t.Errorf("%s: %v, want %v", name, got[name], ids)
+		}
+	}
+	for _, w := range []string{"soon", "0s", "-5m", "25h"} {
+		r, err := http.Get(srv.URL + "/v1/stream?" + url.Values{"departures": {"rome_A,window=" + w}}.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusBadRequest {
+			t.Errorf("window=%s: got %d, want 400", w, r.StatusCode)
+		}
+	}
+}
+
+// Where a trip ends nothing leaves: its row is the arrival, with no
+// departure fields in the JSON; a departure's row keeps all four times.
+func TestArrivalRowJSON(t *testing.T) {
+	srv, _, _ := setup(t)
+	resp, err := http.Get(srv.URL + "/v1/stops/rome_A/departures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var b struct{ StopTimes []map[string]json.RawMessage }
+	if err := json.NewDecoder(resp.Body).Decode(&b); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]map[string]json.RawMessage{}
+	for _, r := range b.StopTimes {
+		var id string
+		json.Unmarshal(r["gtfsTripId"], &id)
+		rows[id] = r
+	}
+	in2, out1 := rows["in2"], rows["out1"]
+	if in2 == nil || out1 == nil {
+		t.Fatalf("want out1 leaving A and in2 ending there: %v", rows)
+	}
+	for _, k := range []string{"departure", "scheduledDeparture"} {
+		if _, ok := in2[k]; ok {
+			t.Errorf("in2 ends at A: %s in its row", k)
+		}
+		if _, ok := out1[k]; !ok {
+			t.Errorf("out1 leaves A: no %s in its row", k)
+		}
+	}
+	for k, v := range map[string]string{
+		"arrival":                  `"2026-11-13T13:40:00Z"`,
+		"scheduledArrival":         `"2026-11-13T13:40:00Z"`,
+		"realTime":                 `false`,
+		"departureTimestampReason": `"NO_RT_DATA"`,
+		"stopSequence":             `3`,
+	} {
+		if string(in2[k]) != v {
+			t.Errorf("in2 at A: %s %s, want %s", k, in2[k], v)
+		}
 	}
 }
 

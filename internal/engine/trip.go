@@ -84,6 +84,12 @@ func (s *Source) tripView(td TripDay, now time.Time) *TripView {
 	var inferred *StopTime // the first stop's row, when the trip is inferred
 	for i, st := range f.TripStops(td.Trip) {
 		d, _ := s.row(td, st, now)
+		if d.Departure.IsZero() {
+			// The last stop: a board has the arrival only, a trip all four
+			// times at every stop, the departure as late as the arrival.
+			d.ScheduledDeparture = s.sched(td.Date, st.Dep).UTC()
+			d.Departure = d.ScheduledDeparture.Add(d.Arrival.Sub(d.ScheduledArrival))
+		}
 		if i == 0 {
 			out = &TripView{
 				Source: d.Source, TripID: d.TripID, GTFSTripID: d.GTFSTripID, ServiceDate: d.ServiceDate,

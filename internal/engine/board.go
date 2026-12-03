@@ -61,7 +61,9 @@ type VehicleRef struct {
 	OccupancyPercentage *uint32 `json:"occupancyPercentage,omitempty"`
 }
 
-// StopTime is one departure from a stop, named after MOTIS's StopTime.
+// StopTime is one departure from a stop, named after MOTIS's StopTime. Where
+// its trip ends nothing leaves: the row is the trip's arrival there, without
+// scheduledDeparture and departure (zero, left out of the JSON).
 type StopTime struct {
 	Source         string `json:"source"`
 	TripID         string `json:"tripId"`
@@ -79,19 +81,30 @@ type StopTime struct {
 	Headsign          string `json:"headsign"`
 	// TripShortName is the feed's trip_short_name, as MOTIS names it: the
 	// train number for trains, often an internal code for buses.
-	TripShortName            string      `json:"tripShortName,omitempty"`
-	StopID                   string      `json:"stopId"`
-	StopSequence             int32       `json:"stopSequence"`
-	ScheduledArrival         time.Time   `json:"scheduledArrival"`
-	Arrival                  time.Time   `json:"arrival"`
-	ScheduledDeparture       time.Time   `json:"scheduledDeparture"`
-	Departure                time.Time   `json:"departure"`
+	TripShortName      string    `json:"tripShortName,omitempty"`
+	StopID             string    `json:"stopId"`
+	StopSequence       int32     `json:"stopSequence"`
+	ScheduledArrival   time.Time `json:"scheduledArrival"`
+	Arrival            time.Time `json:"arrival"`
+	ScheduledDeparture time.Time `json:"scheduledDeparture,omitzero"`
+	Departure          time.Time `json:"departure,omitzero"`
+	// RealTime and DepartureTimestampReason are about the row's time (At):
+	// the arrival where the trip ends.
 	RealTime                 bool        `json:"realTime"`
 	DepartureTimestampReason string      `json:"departureTimestampReason"`
 	Cancelled                bool        `json:"cancelled,omitempty"`
 	TripFrom                 Place       `json:"tripFrom"`
 	TripTo                   Place       `json:"tripTo"`
 	Vehicle                  *VehicleRef `json:"vehicle,omitempty"`
+}
+
+// At is when the trip is at the stop: its departure, or its arrival where it
+// ends.
+func (d StopTime) At() time.Time {
+	if d.Departure.IsZero() {
+		return d.Arrival
+	}
+	return d.Departure
 }
 
 type Board struct {
@@ -198,7 +211,9 @@ func (s *Source) tripID(td TripDay) string {
 	return fmt.Sprintf("%08d_%02d:%02d_%s_%s", td.Date, dep/3600, dep%3600/60, s.Prefix(), f.Trips[td.Trip].ID)
 }
 
-// Departures from a stop within window, soonest first, at most n.
+// Departures from a stop within window, soonest first, at most n; with them
+// the arrivals of the trips that end there (see StopTime). Window, lookback
+// and order go by the time at the stop (At).
 func (s *Source) Departures(stopID string, n int, window time.Duration) (*Board, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -225,54 +240,64 @@ func (s *Source) Departures(stopID string, n int, window time.Duration) (*Board,
 			from = int32(now.Add(-late.Lookback.Duration).Sub(ds) / time.Second)
 		}
 		idx := f.ByStop[stop]
-		i := sort.Search(len(idx), func(i int) bool { return f.StopTimes[idx[i]].Dep >= from })
-		for ; i < len(idx) && f.StopTimes[idx[i]].Dep <= hi; i++ {
+		i := sort.Search(len(idx), func(i int) bool { return f.At(f.StopTimes[idx[i]]) >= from })
+		for ; i < len(idx) && f.At(f.StopTimes[idx[i]]) <= hi; i++ {
 			st := f.StopTimes[idx[i]]
 			tr := &f.Trips[st.Trip]
 			td := TripDay{st.Trip, date}
-			if st.Dep < lo && vehTrip[td] == nil && tus[td] == nil {
+			if f.At(st) < lo && vehTrip[td] == nil && tus[td] == nil {
 				continue
 			}
-			if !f.Active(tr.Service, date) || st.Pickup == 1 {
+			if !f.Active(tr.Service, date) || !served(f, st) {
 				continue
-			}
-			if last := f.LastStop(st.Trip); last.Seq == st.Seq {
-				continue // arrival at the end of the trip: nothing leaves
 			}
 			if d, ok := s.departure(td, st, now, window); ok {
 				out = append(out, d)
 			}
 		}
 	}
-	sort.SliceStable(out, func(a, b int) bool { return out[a].Departure.Before(out[b].Departure) })
+	sort.SliceStable(out, func(a, b int) bool { return out[a].At().Before(out[b].At()) })
 	if n > 0 && len(out) > n {
 		out = out[:n]
 	}
 	return &Board{Stop: s.place(stop), StopTimes: out}, nil
 }
 
+// served: passengers can get on there, or off where the trip ends (nobody
+// gets on there, whatever the feed's pickup_type says).
+func served(f *gtfs.Feed, st gtfs.StopTime) bool {
+	if f.IsLast(st) {
+		return st.Drop != 1
+	}
+	return st.Pickup != 1
+}
+
 func (s *Source) departure(td TripDay, st gtfs.StopTime, now time.Time, window time.Duration) (StopTime, bool) {
 	d, visible := s.row(td, st, now)
-	return d, visible && d.Departure.Before(now.Add(window))
+	return d, visible && d.At().Before(now.Add(window))
 }
 
 // row is a trip's stop time at one stop with everything known about it, and
 // whether a board should list it (not cancelled long ago, bus not past it,
-// not gone).
+// not gone). Where the trip ends the row is its arrival: no departure
+// fields, and the arrival is the time those rules go by.
 func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, bool) {
 	f := s.st.feed
 	tr := &f.Trips[td.Trip]
 	route := &f.Routes[tr.Route]
-	sched := s.sched(td.Date, st.Dep)
+	end := f.IsLast(st)
+	sched := s.sched(td.Date, f.At(st)) // by the timetable, at the stop
 	schedArr := s.sched(td.Date, st.Arr)
 	d := StopTime{
 		Source: s.Cfg.ID, TripID: s.tripID(td), GTFSTripID: tr.ID, ServiceDate: fmt.Sprintf("%08d", td.Date),
 		RouteID: s.Prefix() + "_" + route.ID, RouteShortName: route.Line(), RouteColor: route.Color, RouteTextColor: route.TextColor,
 		RouteFriendlyName: route.FriendlyName,
 		RouteType:         route.Type, Headsign: tr.Headsign, TripShortName: tr.ShortName, StopSequence: st.Seq, StopID: s.place(st.Stop).StopID,
-		ScheduledDeparture: sched.UTC(), Departure: sched.UTC(), DepartureTimestampReason: ReasonNoRT,
-		ScheduledArrival: schedArr.UTC(), Arrival: schedArr.UTC(),
+		ScheduledArrival: schedArr.UTC(), Arrival: schedArr.UTC(), DepartureTimestampReason: ReasonNoRT,
 		TripFrom: s.place(f.StopTimes[tr.First].Stop), TripTo: s.place(f.LastStop(td.Trip).Stop),
+	}
+	if !end {
+		d.ScheduledDeparture, d.Departure = sched.UTC(), sched.UTC()
 	}
 	if tr.Direction >= 0 {
 		dir := tr.Direction
@@ -300,6 +325,7 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 	}
 	waiting := v != nil && !*d.Vehicle.Started && first
 
+	at := sched // the time at the stop, from the best source below
 	if tu := s.tusAt(now)[td]; tu != nil {
 		if tu.Trip.Canceled {
 			d.Cancelled = true
@@ -313,7 +339,7 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 			d.Cancelled = true
 		}
 		if reason != "" {
-			d.Departure, d.RealTime, d.DepartureTimestampReason = t.UTC(), true, reason
+			at, d.RealTime, d.DepartureTimestampReason = t, true, reason
 		}
 	}
 	if !d.RealTime {
@@ -321,18 +347,22 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 		if inferred {
 			t := sched.Add(in.Delay)
 			if t.Sub(now) <= s.Cfg.Quirks.Inference.MaxWait.Duration {
-				d.Departure, d.DepartureTimestampReason = t.UTC(), ReasonInferred
+				at, d.DepartureTimestampReason = t, ReasonInferred
 				d.Vehicle = &VehicleRef{ID: in.Vehicle}
 			}
 		} else if v == nil && s.missingBus(td, now) {
 			d.DepartureTimestampReason = ReasonNoBus
 		}
 	}
-	// The arrival moves with the departure (same delay).
-	d.Arrival = schedArr.Add(d.Departure.Sub(sched)).UTC()
+	// The arrival moves with the departure (same delay); where the trip
+	// ends, it is the time at the stop.
+	d.Arrival = schedArr.Add(at.Sub(sched)).UTC()
+	if !end {
+		d.Departure = at.UTC()
+	}
 	// Gone, unless its bus is still waiting at the first stop (the operator
 	// keeps its forecast at "now" until it leaves).
-	if d.Departure.Before(now.Add(-30*time.Second)) && !waiting {
+	if at.Before(now.Add(-30*time.Second)) && !waiting {
 		visible = false
 	}
 	return d, visible
@@ -352,7 +382,8 @@ func (s *Source) missingBus(td TripDay, now time.Time) bool {
 }
 
 // TripAt is one trip's row at one stop, whether or not a board would list
-// it (bus already past, departure gone): for following a ride.
+// it (bus already past, departure gone): for following a ride. At the stop
+// where the trip ends the row is its arrival, as on a board.
 //
 // A trip id from another version of the timetable (Transitous may lag a
 // daily-regenerated feed, whose trip ids change) is matched by run: the

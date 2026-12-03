@@ -124,8 +124,9 @@ func (a *API) owner(id string) *engine.Source {
 	return best
 }
 
-// departures: a stop's next departures, or with trip= one trip's row at the
-// stop (listed whatever its state: for following a ride); line= (the
+// departures: a stop's board (its next departures, and the arrivals of the
+// trips that end there), or with trip= one trip's row at the stop (listed
+// whatever its state: for following a ride); line= (the
 // trip's line, "<prefix>_<number>") helps match a trip id from another
 // timetable version.
 func (a *API) departures(w http.ResponseWriter, r *http.Request) {

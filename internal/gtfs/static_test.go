@@ -26,18 +26,21 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("timezone %s", f.Location)
 	}
 	a := f.StopIdx["A"]
-	var deps []int32
+	var at []int32
 	for _, i := range f.ByStop[a] {
-		deps = append(deps, f.StopTimes[i].Dep)
+		at = append(at, f.At(f.StopTimes[i]))
 	}
-	for i := 1; i < len(deps); i++ {
-		if deps[i] < deps[i-1] {
-			t.Fatalf("ByStop not sorted: %v", deps)
+	for i := 1; i < len(at); i++ {
+		if at[i] < at[i-1] {
+			t.Fatalf("ByStop not sorted: %v", at)
 		}
 	}
 	out1 := f.TripIdx["out1"]
 	if f.LastStop(out1).Stop != f.StopIdx["C"] || f.StartDep(out1) != 14*3600+33*60 {
 		t.Fatal("trip first/last stop wrong")
+	}
+	if !f.IsLast(f.LastStop(out1)) || f.IsLast(f.StopTimes[f.Trips[out1].First]) {
+		t.Fatal("IsLast: only a trip's final stop time")
 	}
 	if got := f.RunIdx[gtfs.RunKey{Route: f.RouteIdx["60"], Direction: 0, Start: 14*3600 + 49*60}]; got != f.TripIdx["out2"] {
 		t.Fatalf("run index: got trip %d", got)
