@@ -64,7 +64,7 @@ sources:
 
 func TestReshapedTimetable(t *testing.T) {
 	src, _ := reshapedSource(t)
-	b, err := src.Departures(bo+"_1", 10, 3*time.Hour)
+	b, err := src.Departures(bo+"_1", engine.BoardQuery{N: 10, Window: 3 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestReshapedTimetable(t *testing.T) {
 		t.Errorf("stop id served as %q", b.Stop.StopID)
 	}
 	for _, id := range []string{bo + "_b1", bo + "_f1", bo + "_1x"} {
-		if _, err := src.Departures(id, 10, time.Hour); err == nil {
+		if _, err := src.Departures(id, engine.BoardQuery{N: 10, Window: time.Hour}); err == nil {
 			t.Errorf("%s: found, want unknown (raw id or Ferrara's)", id)
 		}
 	}
@@ -104,7 +104,7 @@ func TestReshapedRealtime(t *testing.T) {
 		t.Fatal(err)
 	}
 	src.ApplyTripUpdates(ts, tus, raw)
-	b, err := src.Departures(bo+"_2", 10, 3*time.Hour)
+	b, err := src.Departures(bo+"_2", engine.BoardQuery{N: 10, Window: 3 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

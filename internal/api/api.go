@@ -38,7 +38,7 @@ const (
 	defaultN      = 20
 	maxN          = 200
 	defaultWindow = 2 * time.Hour
-	maxWindow     = 24 * time.Hour
+	maxWindow     = engine.MaxWindow
 )
 
 func (a *API) Handler() http.Handler {
@@ -128,7 +128,8 @@ func (a *API) owner(id string) *engine.Source {
 // trips that end there), or with trip= one trip's row at the stop (listed
 // whatever its state: for following a ride); line= (the
 // trip's line, "<prefix>_<number>") helps match a trip id from another
-// timetable version.
+// timetable version. A board takes n=, window=, from=, perLine=, lines=
+// (comma-separated) and to= (see engine.BoardQuery).
 func (a *API) departures(w http.ResponseWriter, r *http.Request) {
 	stop := r.PathValue("stop")
 	s := a.owner(stop)
@@ -138,7 +139,8 @@ func (a *API) departures(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Svc.Touch(s.Cfg.ID)
 	q := r.URL.Query()
-	b, err := a.board(s, stop, q.Get("trip"), q.Get("line"), q.Get("n"), q.Get("window"))
+	b, err := a.board(s, stop, boardArgs{trip: q.Get("trip"), line: q.Get("line"), n: q.Get("n"), window: q.Get("window"),
+		from: q.Get("from"), perLine: q.Get("perLine"), lines: splitList(q.Get("lines"), ","), to: q.Get("to")})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -146,15 +148,30 @@ func (a *API) departures(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, b)
 }
 
-func (a *API) board(s *engine.Source, stop, trip, line, n, window string) (*engine.Board, error) {
-	if trip != "" {
-		return s.TripAt(stop, trip, line)
+// boardArgs: a board's parameters as the client wrote them.
+type boardArgs struct {
+	trip, line                   string // one trip's row; the others don't apply
+	n, window, from, perLine, to string
+	lines                        []string
+}
+
+func (a *API) board(s *engine.Source, stop string, args boardArgs) (*engine.Board, error) {
+	if args.trip != "" {
+		return s.TripAt(stop, args.trip, args.line)
 	}
-	nn, ww, err := boardParams(n, window)
+	q, err := boardQuery(args)
 	if err != nil {
 		return nil, badRequest{err}
 	}
-	return s.Departures(stop, nn, ww)
+	return s.Departures(stop, q)
+}
+
+// splitList splits a list of lines; nil when empty.
+func splitList(v, sep string) []string {
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, sep)
 }
 
 type badRequest struct{ error }
@@ -264,23 +281,52 @@ func (a *API) tripUpdates(w http.ResponseWriter, r *http.Request) {
 	writeETagged(w, r, b)
 }
 
-func boardParams(nStr, windowStr string) (int, time.Duration, error) {
-	n, window := defaultN, defaultWindow
-	if nStr != "" {
-		v, err := strconv.Atoi(nStr)
+const maxLines = 50
+
+// boardQuery reads and checks a board's parameters (from's distance from
+// now is checked by the engine).
+func boardQuery(args boardArgs) (engine.BoardQuery, error) {
+	q := engine.BoardQuery{N: defaultN, Window: defaultWindow}
+	if args.n != "" {
+		v, err := strconv.Atoi(args.n)
 		if err != nil || v < 1 || v > maxN {
-			return 0, 0, fmt.Errorf("n must be 1..%d", maxN)
+			return q, fmt.Errorf("n must be 1..%d", maxN)
 		}
-		n = v
+		q.N = v
 	}
-	if windowStr != "" {
-		v, err := time.ParseDuration(windowStr)
+	if args.window != "" {
+		v, err := time.ParseDuration(args.window)
 		if err != nil || v <= 0 || v > maxWindow {
-			return 0, 0, fmt.Errorf("window must be a duration up to %s, e.g. 90m", maxWindow)
+			return q, fmt.Errorf("window must be a duration up to %s, e.g. 90m", maxWindow)
 		}
-		window = v
+		q.Window = v
 	}
-	return n, window, nil
+	if args.from != "" {
+		// A "+" in a query string reads as a space when not escaped.
+		v, err := time.Parse(time.RFC3339, strings.ReplaceAll(args.from, " ", "+"))
+		if err != nil {
+			return q, errors.New("from must be an RFC 3339 time, e.g. 2026-12-03T11:24:00+01:00")
+		}
+		q.From = v
+	}
+	if args.perLine != "" {
+		v, err := strconv.Atoi(args.perLine)
+		if err != nil || v < 0 || v > maxN {
+			return q, fmt.Errorf("perLine must be 0..%d", maxN)
+		}
+		q.PerLine = v
+	}
+	if len(args.lines) > maxLines {
+		return q, fmt.Errorf("lines: at most %d", maxLines)
+	}
+	for _, l := range args.lines {
+		if l = strings.TrimSpace(l); l == "" {
+			return q, errors.New("lines: an empty line name")
+		}
+		q.Lines = append(q.Lines, l)
+	}
+	q.To = args.to
+	return q, nil
 }
 
 // parseBBox reads "minLat,minLon,maxLat,maxLon".
@@ -309,6 +355,10 @@ func parseBBox(s string) (engine.BBox, error) {
 func writeErr(w http.ResponseWriter, err error) {
 	var bad badRequest
 	if errors.As(err, &bad) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if errors.Is(err, engine.ErrBadParam) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

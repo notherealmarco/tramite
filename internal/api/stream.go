@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -24,10 +25,12 @@ import (
 // Topics, written as in the POST body (and accepted as query parameters of
 // GET /v1/stream for a first set):
 //
-//	departures=<stop>[,<n>][,window=<duration>][,trip=<trip>[,line=<line>]]
-//	                                         a stop's board (n= and window= as in the GET endpoint);
-//	                                         with trip=, that trip's row only (line= helps match a
-//	                                         trip id from another timetable version)
+//	departures=<stop>[,<n>][,window=<duration>][,from=<time>][,perLine=<n>][,lines=<a>;<b>][,to=<stop>]
+//	                                         a stop's board (options as in the GET endpoint, lines
+//	                                         separated by ";")
+//	departures=<stop>,trip=<trip>[,line=<line>]
+//	                                         that trip's row only (line= helps match a trip id from
+//	                                         another timetable version)
 //	line=<prefix>_<number>                   buses of a line (every route with that short name)
 //	route=<prefix>_<route_id>                buses of one GTFS route
 //	bbox=<minLat>,<minLon>,<maxLat>,<maxLon> buses in an area (all sources)
@@ -55,29 +58,45 @@ func (a *API) parseTopic(name string) (*topic, error) {
 	switch kind {
 	case "departures":
 		parts := strings.Split(v, ",")
-		stop, n, window, trip, line := parts[0], "", "", "", ""
+		stop, args := parts[0], boardArgs{}
 		for _, p := range parts[1:] {
-			if t, ok := strings.CutPrefix(p, "trip="); ok {
-				trip = t
-			} else if l, ok := strings.CutPrefix(p, "line="); ok {
-				line = l
-			} else if w, ok := strings.CutPrefix(p, "window="); ok {
-				window = w
-			} else {
-				n = p
+			key, val, ok := strings.Cut(p, "=")
+			switch {
+			case !ok:
+				args.n = p
+			case key == "trip":
+				args.trip = val
+			case key == "line":
+				args.line = val
+			case key == "window":
+				args.window = val
+			case key == "from":
+				args.from = val
+			case key == "perLine":
+				args.perLine = val
+			case key == "lines":
+				args.lines = splitList(val, ";")
+			case key == "to":
+				args.to = val
+			default:
+				return nil, fmt.Errorf("topic %q: unknown option %q (n, window=, from=, perLine=, lines=, to=, trip=, line=)", name, p)
 			}
 		}
 		s := a.owner(stop)
 		if s == nil {
 			return nil, fmt.Errorf("topic %q: no source covers this stop", name)
 		}
-		if trip == "" {
-			if _, _, err := boardParams(n, window); err != nil {
+		if args.trip == "" {
+			// Refused now rather than as an error event: what the GET
+			// endpoint answers 400 to.
+			_, err := a.board(s, stop, args)
+			var bad badRequest
+			if errors.As(err, &bad) || errors.Is(err, engine.ErrBadParam) {
 				return nil, fmt.Errorf("topic %q: %w", name, err)
 			}
 		}
 		return &topic{name: name, kind: "departures", source: s.Cfg.ID,
-			compute: func() (any, error) { return a.board(s, stop, trip, line, n, window) }}, nil
+			compute: func() (any, error) { return a.board(s, stop, args) }}, nil
 	case "trip":
 		parts := strings.Split(v, ",")
 		trip, line, stop := parts[0], "", ""

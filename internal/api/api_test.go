@@ -419,3 +419,109 @@ func TestTripsByNumberEndpoint(t *testing.T) {
 		t.Fatalf("no number: status %d", resp2.StatusCode)
 	}
 }
+
+// A board takes lines=, to=, from= and perLine= (GET: lines comma-separated;
+// topic: ";"); "to" carries the arrival there. Bad values are a 400, on the
+// GET endpoint and when subscribing.
+func TestBoardQueryParams(t *testing.T) {
+	srv, _, _ := setup(t)
+	get := func(path string) (int, []map[string]json.RawMessage) {
+		t.Helper()
+		r, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var b struct{ StopTimes []map[string]json.RawMessage }
+		json.NewDecoder(r.Body).Decode(&b)
+		return r.StatusCode, b.StopTimes
+	}
+	ids := func(rows []map[string]json.RawMessage) []string {
+		out := []string{}
+		for _, r := range rows {
+			var id string
+			json.Unmarshal(r["gtfsTripId"], &id)
+			out = append(out, id)
+		}
+		return out
+	}
+	// 14:30: out1 14:33 A, 14:40 B; out2 14:49 A, 14:56 B; out3 15:05 A.
+	code, rows := get("/v1/stops/rome_A/departures?lines=60,61&to=rome_B&from=2026-11-13T14:45:00%2B01:00&window=10m&perLine=2")
+	if code != 200 || !slices.Equal(ids(rows), []string{"out2", "out3"}) {
+		t.Fatalf("GET: %d %v", code, ids(rows))
+	}
+	var to map[string]time.Time
+	if err := json.Unmarshal(rows[0]["to"], &to); err != nil || len(to) != 2 ||
+		!to["arrival"].Equal(g.At(14, 56, 0)) || !to["scheduledArrival"].Equal(g.At(14, 56, 0)) {
+		t.Fatalf("to: %s", rows[0]["to"])
+	}
+	if code, rows := get("/v1/stops/rome_A/departures?window=10m"); code != 200 || rows[0]["to"] != nil {
+		t.Fatalf("to without to=: %d %s", code, rows[0]["to"])
+	}
+	if code, rows := get("/v1/stops/rome_A/departures?lines=61"); code != 200 || len(rows) != 0 {
+		t.Fatalf("lines=61: %d %v", code, ids(rows))
+	}
+	for _, q := range []string{"perLine=-1", "perLine=x", "perLine=201", "from=soon", "from=2026-11-15T14:45:00%2B01:00",
+		"to=rome_ZZ", "to=other_B", "lines=60,,61"} {
+		if code, _ := get("/v1/stops/rome_A/departures?" + q); code != 400 {
+			t.Errorf("%s: got %d, want 400", q, code)
+		}
+	}
+
+	topic := "departures=rome_A,lines=60;61,to=rome_B,from=2026-11-13T14:45:00+01:00,window=10m,perLine=2"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/stream", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	var streamID string
+	for streamID == "" && sc.Scan() {
+		if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+			var h struct{ ID string }
+			json.Unmarshal([]byte(d), &h)
+			streamID = h.ID
+		}
+	}
+	post := func(add string) int {
+		t.Helper()
+		body, _ := json.Marshal(map[string][]string{"add": {add}})
+		r, err := http.Post(srv.URL+"/v1/stream/"+streamID+"/topics", "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	for _, bad := range []string{"departures=rome_A,to=rome_ZZ", "departures=rome_A,perLine=-1", "departures=rome_A,from=x",
+		"departures=rome_A,lines=60;", "departures=rome_A,colour=red"} {
+		if code := post(bad); code != 400 {
+			t.Errorf("%s: got %d, want 400", bad, code)
+		}
+	}
+	if code := post(topic); code != 204 {
+		t.Fatalf("subscribe: %d", code)
+	}
+	for sc.Scan() {
+		d, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var e struct {
+			Topic string
+			Data  struct{ StopTimes []map[string]json.RawMessage }
+		}
+		json.Unmarshal([]byte(d), &e)
+		if e.Topic != topic {
+			t.Fatalf("event for %q", e.Topic)
+		}
+		if got := ids(e.Data.StopTimes); !slices.Equal(got, []string{"out2", "out3"}) || e.Data.StopTimes[1]["to"] == nil {
+			t.Fatalf("topic: %v", got)
+		}
+		return
+	}
+	t.Fatal("no event")
+}

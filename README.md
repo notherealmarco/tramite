@@ -126,7 +126,7 @@ Tramite finds the source from the prefix; an id no source covers is a 404.
 | Endpoint | |
 |---|---|
 | `GET /v1/sources` | what Tramite covers (`idPrefix` per source, `bbox` of its stops), timetable version, feed freshness |
-| `GET /v1/stops/{stop}/departures?n=20&window=2h` | a stop's board: its departures, and the arrivals of the trips that end there (see [Arrivals](#arrivals)) |
+| `GET /v1/stops/{stop}/departures?n=20&window=2h` | a stop's board: its departures, and the arrivals of the trips that end there (see [Arrivals](#arrivals)). Optional `from`, `perLine`, `lines`, `to`: see [Board options](#board-options) |
 | `GET /v1/stops/{stop}/departures?trip={trip}[&line={line}]` | one trip's row at that stop, whatever its state (bus already past, departure gone): for following a ride; at the stop where the trip ends, its arrival. A trip id from another timetable version is matched by run (its date and start minute, the stop, and `line` when given) |
 | `GET /v1/trips?number={number}[&source={id}]` | today's runs with that trip number (`trip_short_name`, e.g. a train number), and yesterday's still running; each a whole trip as below |
 | `GET /v1/trips/{trip}[?line={line}&stop={stop}]` | a whole trip: every stop in order with its times, and its bus. `stop` (a stop it calls at) and `line` let a trip id from another timetable version be matched by run; without `stop` such an id is a 404 |
@@ -154,7 +154,7 @@ Topics:
 
 | Topic | Event | Data |
 |---|---|---|
-| `departures=<stop>[,<n>][,window=<duration>]` | `departures` | the stop's board; `n` and `window` (in any order) as in the GET endpoint, same defaults and limits |
+| `departures=<stop>[,<n>][,window=<duration>][,from=<time>][,perLine=<n>][,lines=<a>;<b>][,to=<stop>]` | `departures` | the stop's board; options (in any order) as in the GET endpoint, same defaults and limits; `lines` separated by `;` |
 | `departures=<stop>,trip=<trip>[,line=<line>]` | `departures` | that trip's row at the stop |
 | `trip=<trip>[,line=<line>][,stop=<stop>]` | `trip` | the whole trip |
 | `line=<line>` / `route=<route>` | `vehicles` | buses of a line / route |
@@ -180,9 +180,42 @@ gzipped when the client accepts it.
 `PROPAGATED`: the delay of an earlier stop carried forward, to a stop the
 feed leaves out or marks as having no data (Rome: the last stop of nearly
 every trip). For `INFERRED`,
-`vehicle.id` is the bus expected to run the departure. Live buses also come
-with their position (`vehicle.lat`, `lon`, `bearing`, `timestamp`). Each row
+`vehicle.id` is the bus expected to run the departure. A board's rows
+carry no bus position: `vehicle` has `id`, `started`, `currentStopSequence`,
+`currentStatus` and the occupancy only, so a board changes only when a time
+does or a bus passes a stop. Positions (`vehicle.lat`, `lon`, `bearing`,
+`timestamp`, and `estimated`, `gpsLat`, `gpsLon`) are in one trip's row at a
+stop (`?trip=`), whole trips and the vehicle endpoints and topics. Each row
 has `arrival`/`scheduledArrival` too (same delay as the departure).
+
+#### Board options
+
+All optional; without them the board is as above. Bad values are a 400 (on
+the GET endpoint, and when subscribing to the topic).
+
+    GET /v1/stops/{A}/departures?lines=51,85&to={B}&from=2026-12-03T11:24:00%2B01:00&window=30m&perLine=2
+    topic: departures={A},lines=51;85,to={B},from=2026-12-03T11:24:00+01:00,window=30m,perLine=2
+
+- `lines`: only rows of these lines (`routeShortName`, case ignored), at
+  most 50. Comma-separated on the GET endpoint, `;` in a topic.
+- `to` (a stop id of the same source): only trips that call at that stop
+  after this one (the first call there after it, on loop lines too), let
+  passengers off there (`drop_off_type` not 1) and are not cancelled or
+  skipping it there. A trip ending at this stop never matches. Each row
+  then has `"to": {"arrival", "scheduledArrival"}`: the arrival there, by the
+  same rules as any row's time (an inferred delay carries on to it as in a
+  trip). `realTime`, the reason and `vehicle` are the row's own. Without
+  `to` there is no `to` field.
+- `from` (RFC 3339, at most 24 h from now): the board starts there instead
+  of now. Rows at the stop before it are left out; `window` and `perLine`
+  count from it. Every other rule (gone, cancelled, lookback, inference,
+  `NO_BUS`) still goes by now.
+- `perLine=N` (default 0): after the window, each line gets more rows,
+  up to 24 h from `from`, until it has N. A line is its `routeShortName`
+  with `to`, else `routeShortName` and headsign. Only rows you can take
+  count and are added (not cancelled, not an arrival only); none are made
+  up, so a line with fewer trips has fewer rows. A line that already has N
+  in the window gets nothing more. `n` applies to the final list.
 
 #### Arrivals
 

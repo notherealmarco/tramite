@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,7 +42,8 @@ type VehicleRef struct {
 	Started             *bool  `json:"started,omitempty"`
 	CurrentStopSequence int32  `json:"currentStopSequence,omitempty"`
 	CurrentStatus       string `json:"currentStatus,omitempty"`
-	// Where the bus is (live buses only).
+	// Where the bus is (live buses only; not on a stop's board, see
+	// Departures).
 	Lat       float64   `json:"lat,omitempty"`
 	Lon       float64   `json:"lon,omitempty"`
 	Bearing   float32   `json:"bearing,omitempty"`
@@ -96,6 +98,16 @@ type StopTime struct {
 	TripFrom                 Place       `json:"tripFrom"`
 	TripTo                   Place       `json:"tripTo"`
 	Vehicle                  *VehicleRef `json:"vehicle,omitempty"`
+	// To: the trip's arrival at the stop a board was asked for with
+	// BoardQuery.To; absent otherwise.
+	To *ToArrival `json:"to,omitempty"`
+}
+
+// ToArrival is a trip's arrival at a later stop (BoardQuery.To), by the same
+// rules as any row's time; realTime and the reason are the row's own.
+type ToArrival struct {
+	Arrival          time.Time `json:"arrival"`
+	ScheduledArrival time.Time `json:"scheduledArrival"`
 }
 
 // At is when the trip is at the stop: its departure, or its arrival where it
@@ -211,10 +223,44 @@ func (s *Source) tripID(td TripDay) string {
 	return fmt.Sprintf("%08d_%02d:%02d_%s_%s", td.Date, dep/3600, dep%3600/60, s.Prefix(), f.Trips[td.Trip].ID)
 }
 
-// Departures from a stop within window, soonest first, at most n; with them
-// the arrivals of the trips that end there (see StopTime). Window, lookback
-// and order go by the time at the stop (At).
-func (s *Source) Departures(stopID string, n int, window time.Duration) (*Board, error) {
+// MaxWindow is the furthest a board looks past its start: the longest
+// window, and how far PerLine looks for more rows.
+const MaxWindow = 24 * time.Hour
+
+// ErrBadParam: a board was asked for something it can't be (the API answers
+// 400).
+var ErrBadParam = errors.New("bad parameter")
+
+// BoardQuery is what a stop's board is asked for. Zero optional fields
+// leave the board as it is without them.
+type BoardQuery struct {
+	N      int           // at most this many rows; 0: all
+	Window time.Duration // rows at the stop before From + Window
+	// From: where the board starts (zero: now). Rows at the stop before it
+	// are left out; Window and PerLine count from it. Every other rule
+	// (gone, cancelled, lookback, inference, NO_BUS) still goes by now.
+	From time.Time
+	// PerLine: after the window, each line gets more rows, up to MaxWindow
+	// from From, until it has PerLine. A line is its routeShortName with To,
+	// else routeShortName and headsign. Only rows that can be taken count,
+	// and only they are added: not cancelled, not an arrival only. None are
+	// made up: fewer when the timetable has fewer.
+	PerLine int
+	// Lines: only rows of these lines (routeShortName, case ignored).
+	Lines []string
+	// To: an API stop id. Only trips that call there after this stop (the
+	// first visit after it), let passengers off there and are not cancelled
+	// or skipping it there; each row then has To.
+	To string
+}
+
+// Departures from a stop within the window, soonest first, at most n; with
+// them the arrivals of the trips that end there (see StopTime). Window,
+// lookback and order go by the time at the stop (At). Rows carry no bus
+// position (vehicle keeps id, started, current stop and occupancy):
+// positions are in trips and vehicles, and a board then changes only when a
+// time does or a bus passes a stop.
+func (s *Source) Departures(stopID string, q BoardQuery) (*Board, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	f := s.st.feed
@@ -225,22 +271,53 @@ func (s *Source) Departures(stopID string, n int, window time.Duration) (*Board,
 	if !ok {
 		return nil, ErrNotFound
 	}
-	now := s.Now()
-	out := []StopTime{}
-	late := s.Cfg.Quirks.LateBuses
-	vehTrip, tus := s.vehTripAt(now), s.tusAt(now)
-	for _, off := range []int{-1, 0} {
-		date := f.DateOf(now, off)
-		ds := f.ServiceDayStart(date)
-		lo := int32(now.Add(-lookback).Sub(ds) / time.Second)
-		hi := int32(now.Add(window).Sub(ds) / time.Second)
-		// From further back (late_buses), only trips with live data.
-		from := lo
-		if late.Enabled && late.Lookback.Duration > lookback {
-			from = int32(now.Add(-late.Lookback.Duration).Sub(ds) / time.Second)
+	to := int32(-1)
+	if q.To != "" {
+		b, ok := f.StopIdx[s.localID(q.To)]
+		if !ok || !s.Owns(q.To) {
+			return nil, fmt.Errorf("%w: to: unknown stop %s", ErrBadParam, q.To)
 		}
-		idx := f.ByStop[stop]
-		i := sort.Search(len(idx), func(i int) bool { return f.At(f.StopTimes[idx[i]]) >= from })
+		to = b
+	}
+	now := s.Now()
+	from := q.From
+	if from.IsZero() {
+		from = now
+	}
+	if from.After(now.Add(MaxWindow)) {
+		return nil, fmt.Errorf("%w: from must be at most %s from now", ErrBadParam, MaxWindow)
+	}
+	end := from.Add(q.Window) // the window
+	reach := end              // how far rows are looked for
+	if q.PerLine > 0 && from.Add(MaxWindow).After(reach) {
+		reach = from.Add(MaxWindow)
+	}
+	lines := map[string]bool{}
+	for _, l := range q.Lines {
+		lines[strings.ToLower(l)] = true
+	}
+
+	// Trips at the stop, by the timetable, from the lookback to reach.
+	type cand struct {
+		td    TripDay
+		st    gtfs.StopTime
+		b     int32     // To's stop time (index in f.StopTimes), -1 without To
+		sched time.Time // by the timetable, at the stop
+		line  string    // what PerLine counts by
+	}
+	var cands []cand
+	late := s.Cfg.Quirks.LateBuses
+	back := lookback
+	if late.Enabled && late.Lookback.Duration > back {
+		back = late.Lookback.Duration // further back, trips with live data only
+	}
+	vehTrip, tus := s.vehTripAt(now), s.tusAt(now)
+	idx := f.ByStop[stop]
+	for date := f.DateOf(now.Add(-back), -1); date <= f.DateOf(reach, 0); date = nextDate(date) {
+		ds := f.ServiceDayStart(date)
+		secs := func(t time.Time) int32 { return int32(t.Sub(ds) / time.Second) }
+		lo, first, hi := secs(now.Add(-lookback)), secs(now.Add(-back)), secs(reach)
+		i := sort.Search(len(idx), func(i int) bool { return f.At(f.StopTimes[idx[i]]) >= first })
 		for ; i < len(idx) && f.At(f.StopTimes[idx[i]]) <= hi; i++ {
 			st := f.StopTimes[idx[i]]
 			tr := &f.Trips[st.Trip]
@@ -251,16 +328,105 @@ func (s *Source) Departures(stopID string, n int, window time.Duration) (*Board,
 			if !f.Active(tr.Service, date) || !served(f, st) {
 				continue
 			}
-			if d, ok := s.departure(td, st, now, window); ok {
-				out = append(out, d)
+			line := f.Routes[tr.Route].Line()
+			if len(lines) > 0 && !lines[strings.ToLower(line)] {
+				continue
+			}
+			b := int32(-1)
+			if to >= 0 {
+				if b = f.NextVisit(idx[i], to); b < 0 || f.StopTimes[b].Drop == 1 {
+					continue
+				}
+			} else {
+				line += "\x00" + tr.Headsign
+			}
+			cands = append(cands, cand{td, st, b, s.sched(date, f.At(st)), line})
+		}
+	}
+	sort.SliceStable(cands, func(a, b int) bool { return cands[a].sched.Before(cands[b].sched) })
+
+	// take is a trip's row, if the board lists it.
+	take := func(c cand) (StopTime, bool) {
+		d, ok := s.row(c.td, c.st, now, false)
+		// A listed row is still to come, so not before now (a bus waiting
+		// at its first stop may have a forecast a little in the past).
+		if !ok || (d.At().Before(from) && now.Before(from)) {
+			return d, false
+		}
+		if c.b >= 0 {
+			bd, _ := s.row(c.td, f.StopTimes[c.b], now, false)
+			if bd.Cancelled {
+				return d, false
+			}
+			// Inferred: the delay at this stop carries on, as in a trip
+			// (the stop further on may be past inference's max_wait).
+			if d.DepartureTimestampReason == ReasonInferred && bd.DepartureTimestampReason == ReasonNoRT {
+				bd.Arrival = bd.ScheduledArrival.Add(d.Departure.Sub(d.ScheduledDeparture))
+			}
+			d.To = &ToArrival{Arrival: bd.Arrival, ScheduledArrival: bd.ScheduledArrival}
+		}
+		return d, true
+	}
+	counts := func(d StopTime) bool { return !d.Cancelled && !d.Departure.IsZero() }
+	type extra struct {
+		d    StopTime
+		line string
+	}
+	out := []StopTime{}
+	have := map[string]int{} // rows per line in the window
+	var more []extra         // rows past the window, for PerLine
+	var later []cand
+	for _, c := range cands {
+		if c.sched.After(end) {
+			later = append(later, c)
+			continue
+		}
+		d, ok := take(c)
+		switch {
+		case !ok:
+		case d.At().Before(end):
+			out = append(out, d)
+			if counts(d) {
+				have[c.line]++
+			}
+		case q.PerLine > 0 && counts(d) && d.At().Before(reach): // late past the window
+			more = append(more, extra{d, c.line})
+		}
+	}
+	if q.PerLine > 0 {
+		// Past the window, only rows that count.
+		found := maps.Clone(have)
+		for _, e := range more {
+			found[e.line]++
+		}
+		for _, c := range later {
+			if found[c.line] >= q.PerLine {
+				continue
+			}
+			if d, ok := take(c); ok && counts(d) && d.At().Before(reach) {
+				more = append(more, extra{d, c.line})
+				found[c.line]++
+			}
+		}
+		sort.SliceStable(more, func(a, b int) bool { return more[a].d.At().Before(more[b].d.At()) })
+		for _, e := range more {
+			if have[e.line] < q.PerLine {
+				out = append(out, e.d)
+				have[e.line]++
 			}
 		}
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].At().Before(out[b].At()) })
-	if n > 0 && len(out) > n {
-		out = out[:n]
+	if q.N > 0 && len(out) > q.N {
+		out = out[:q.N]
 	}
 	return &Board{Stop: s.place(stop), StopTimes: out}, nil
+}
+
+// nextDate is the day after date (yyyymmdd).
+func nextDate(date int) int {
+	t := time.Date(date/10000, time.Month(date%10000/100), date%100+1, 12, 0, 0, 0, time.UTC)
+	return t.Year()*10000 + int(t.Month())*100 + t.Day()
 }
 
 // served: passengers can get on there, or off where the trip ends (nobody
@@ -272,16 +438,12 @@ func served(f *gtfs.Feed, st gtfs.StopTime) bool {
 	return st.Pickup != 1
 }
 
-func (s *Source) departure(td TripDay, st gtfs.StopTime, now time.Time, window time.Duration) (StopTime, bool) {
-	d, visible := s.row(td, st, now)
-	return d, visible && d.At().Before(now.Add(window))
-}
-
 // row is a trip's stop time at one stop with everything known about it, and
 // whether a board should list it (not cancelled long ago, bus not past it,
 // not gone). Where the trip ends the row is its arrival: no departure
-// fields, and the arrival is the time those rules go by.
-func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, bool) {
+// fields, and the arrival is the time those rules go by. pos: with the bus's
+// position (not on boards).
+func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time, pos bool) (StopTime, bool) {
 	f := s.st.feed
 	tr := &f.Trips[td.Trip]
 	route := &f.Routes[tr.Route]
@@ -311,7 +473,7 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time) (StopTime, boo
 		started := seq == 0 || seq > f.StopTimes[tr.First].Seq
 		d.Vehicle = &VehicleRef{ID: v.Key, Started: &started, CurrentStopSequence: seq, CurrentStatus: status,
 			OccupancyStatus: v.Occupancy, OccupancyPercentage: v.OccupancyPercentage}
-		if v.HasPos {
+		if pos && v.HasPos {
 			d.Vehicle.Lat, d.Vehicle.Lon, d.Vehicle.Bearing = v.Lat, v.Lon, v.Bearing
 			d.Vehicle.Timestamp = v.Timestamp.UTC()
 			if lat, lon, brg, ok := s.estimate(v.Key, v, now); ok {
@@ -413,7 +575,7 @@ func (s *Source) TripAt(stopID, tripID, line string) (*Board, error) {
 	out := []StopTime{}
 	for _, st := range f.TripStops(td.Trip) {
 		if st.Stop == stop {
-			d, _ := s.row(td, st, now)
+			d, _ := s.row(td, st, now, true)
 			out = append(out, d)
 			break
 		}

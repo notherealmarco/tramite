@@ -69,7 +69,7 @@ func (fx *fixture) tripUpdates(tus ...g.TU) {
 // board returns the departures at stop by GTFS trip id.
 func (fx *fixture) board(stop string) map[string]engine.StopTime {
 	fx.t.Helper()
-	b, err := fx.src.Departures(stop, 50, 3*time.Hour)
+	b, err := fx.src.Departures(stop, engine.BoardQuery{N: 50, Window: 3 * time.Hour})
 	if err != nil {
 		fx.t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func (fx *fixture) board(stop string) map[string]engine.StopTime {
 // order returns the trips on stop's board within window, in its order.
 func (fx *fixture) order(stop string, window time.Duration) []string {
 	fx.t.Helper()
-	b, err := fx.src.Departures(stop, 50, window)
+	b, err := fx.src.Departures(stop, engine.BoardQuery{N: 50, Window: window})
 	if err != nil {
 		fx.t.Fatal(err)
 	}

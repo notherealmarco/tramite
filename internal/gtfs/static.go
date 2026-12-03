@@ -424,6 +424,18 @@ func (f *Feed) LastStop(t int32) StopTime {
 // IsLast tells whether st is its trip's final stop time.
 func (f *Feed) IsLast(st StopTime) bool { return f.LastStop(st.Trip).Seq == st.Seq }
 
+// NextVisit is the trip's first call at stop after stop time i (an index in
+// StopTimes), as an index in StopTimes; -1 if it doesn't call there again.
+func (f *Feed) NextVisit(i int32, stop int32) int32 {
+	tr := &f.Trips[f.StopTimes[i].Trip]
+	for j := i + 1; j < tr.First+tr.Count; j++ {
+		if f.StopTimes[j].Stop == stop {
+			return j
+		}
+	}
+	return -1
+}
+
 // At is when st's trip is at its stop (seconds from service day start): its
 // departure, or its arrival where the trip ends (nothing leaves there).
 func (f *Feed) At(st StopTime) int32 {

@@ -88,10 +88,11 @@ func Vehicles(ts time.Time, vs ...VP) []byte {
 
 // STU is a stop time update: stop sequence and predicted time.
 type STU struct {
-	Seq    uint32
-	Stop   string
-	Time   time.Time
-	NoData bool
+	Seq     uint32
+	Stop    string
+	Time    time.Time
+	NoData  bool
+	Skipped bool
 }
 
 type TU struct {
@@ -109,6 +110,9 @@ func TripUpdates(ts time.Time, tus ...TU) []byte {
 				Arrival: &rt.TripUpdate_StopTimeEvent{Time: proto.Int64(s.Time.Unix())}}
 			if s.NoData {
 				stu.ScheduleRelationship = rt.TripUpdate_StopTimeUpdate_NO_DATA.Enum()
+			}
+			if s.Skipped {
+				stu.ScheduleRelationship = rt.TripUpdate_StopTimeUpdate_SKIPPED.Enum()
 			}
 			u.StopTimeUpdate = append(u.StopTimeUpdate, stu)
 		}

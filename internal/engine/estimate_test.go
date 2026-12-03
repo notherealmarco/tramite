@@ -242,25 +242,39 @@ func TestEstimateOff(t *testing.T) {
 	near(t, "off", v, 400, 0)
 }
 
-// Departures carry the moved bus too.
+// A board's rows carry no position, the whole trip and the trip's row at a
+// stop carry the moved bus.
 func TestEstimateOnBoard(t *testing.T) {
 	fx := newEstFixture(t, true)
 	fx.fix("1", "L1", 2, 0, 100, 0)
 	fx.fix("1", "L1", 2, 60, 400, 0)
 	fx.at(100)
-	b, err := fx.src.Departures("A2", 10, time.Hour)
+	b, err := fx.src.Departures("A2", engine.BoardQuery{N: 10, Window: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
+	var id string
 	for _, d := range b.StopTimes {
 		if d.GTFSTripID == "L1" {
-			if d.Vehicle == nil || !d.Vehicle.Estimated || math.Abs(d.Vehicle.Lon-east(600)) > 1e-4 {
-				t.Fatalf("departure's bus: %+v", d.Vehicle)
+			v := d.Vehicle
+			if v == nil || v.ID != "1" || v.Started == nil || v.Lat != 0 || v.Lon != 0 || v.Bearing != 0 ||
+				!v.Timestamp.IsZero() || v.Estimated || v.GPSLat != 0 || v.GPSLon != 0 {
+				t.Fatalf("board row's bus: %+v", v)
 			}
-			return
+			id = d.TripID
 		}
 	}
-	t.Fatal("L1 not on the board")
+	if id == "" {
+		t.Fatal("L1 not on the board")
+	}
+	tv, err := fx.src.Trip(id, "", "")
+	if err != nil || tv.Vehicle == nil || !tv.Vehicle.Estimated || math.Abs(tv.Vehicle.Lon-east(600)) > 1e-4 {
+		t.Fatalf("trip's bus: %+v %v", tv, err)
+	}
+	at, err := fx.src.TripAt("A2", id, "")
+	if err != nil || len(at.StopTimes) != 1 || at.StopTimes[0].Vehicle == nil || !at.StopTimes[0].Vehicle.Estimated {
+		t.Fatalf("trip's row at A2: %+v %v", at, err)
+	}
 }
 
 // With a dwell the stop-to-stop time stays the same: the bus drives faster
