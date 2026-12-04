@@ -108,6 +108,12 @@ Many quirks have been added to workaround issues in the official feed of my city
   agencies `b` and `f` with stop ids `b6059`, and names variants `11A`,
   `11B`, `11/`; Transitous has two feeds with stop ids `6059` and line
   `11`: one source each, see `config.example.yaml`.
+- **Line scope** (per source, optional): `line_scope: {enabled: true}`
+  makes routes with the same short name several lines when they are in
+  different places (Toscana's 5 in Pisa, Florence, Livorno...), and keeps
+  together one line split into routes (way out and way back, several
+  operators). Rules and defaults in `config.LineScope`. Off, a number is one
+  line, as before.
 - **Archive** (optional): every feed version saved under `data/raw` for
   analysis.
 
@@ -119,7 +125,9 @@ Transitous's: every stop, route and trip id carries its source's prefix (the
 Tramite finds the source from the prefix; an id no source covers is a 404.
 
 - stop `it-Lazio-Rome_71527`
-- line `it-Lazio-Rome_85`: what passengers call it, the short name; covers every GTFS route with that short name
+- line `it-Lazio-Rome_85`: what passengers call it, the short name; covers every GTFS route with that short name. With `line_scope`, a number that is several lines has an id per line, `it-Toscana-AT_5@1324` (its smallest route_id); `it-Toscana-AT_5` still names every 5. Buses, board rows and trips carry their `lineId` and `destinationId`
+- destination `it-Toscana-AT_<stop_id>`: where a line's trips end (last stops within 300 m are one), with the destinations `along` it (a run that ends earlier on the same way)
+- shape `it-Lazio-Rome_<shape_id>`: a trip's path, simplified to 3 m (trips carry their `shapeId`)
 - route `it-Lazio-Rome_<route_id>`: one GTFS route exactly
 - trip `20261113_14:33_it-Lazio-Rome_0#2384-15` (service date, start, prefix, GTFS trip_id)
 
@@ -130,7 +138,10 @@ Tramite finds the source from the prefix; an id no source covers is a 404.
 | `GET /v1/stops/{stop}/departures?trip={trip}[&line={line}]` | one trip's row at that stop, whatever its state (bus already past, departure gone): for following a ride; at the stop where the trip ends, its arrival. A trip id from another timetable version is matched by run (its date and start minute, the stop, and `line` when given) |
 | `GET /v1/trips?number={number}[&source={id}]` | today's runs with that trip number (`trip_short_name`, e.g. a train number), and yesterday's still running; each a whole trip as below |
 | `GET /v1/trips/{trip}[?line={line}&stop={stop}]` | a whole trip: every stop in order with its times, and its bus. `stop` (a stop it calls at) and `line` let a trip id from another timetable version be matched by run; without `stop` such an id is a 404 |
+| `GET /v1/lines?number={number}&near={lat},{lon}[&within=5000]` | the lines with that number (or friendly name) with a stop within `within` metres (at most 50000), nearest first: id, colors, distance, live buses, destinations |
+| `GET /v1/lines/{line}` | one line: its destinations, each with its share of trips, the destinations along it, its usual path (`shapeId`) and stops. A number that is several lines is a 404: use the line's own id |
 | `GET /v1/lines/{line}/vehicles` | live buses of a line |
+| `GET /v1/shapes/{shape}` | a path to draw: `points` (encoded polyline) at `precision` 6, as MOTIS sends leg geometry |
 | `GET /v1/routes/{route}/vehicles` | live buses of one GTFS route |
 | `GET /v1/vehicles?bbox=minLat,minLon,maxLat,maxLon` | live buses in an area, all sources |
 | `GET /v1/stream` | SSE stream (publish/subscribe, below) |

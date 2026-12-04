@@ -50,7 +50,8 @@ type Inference struct {
 
 type state struct {
 	feed   *gtfs.Feed
-	extent *BBox // of the timetable's stops
+	extent *BBox      // of the timetable's stops
+	lines  *lineIndex // of feed
 
 	vehicles map[string]*live.Vehicle
 	vehOf    map[string]TripDay
@@ -116,9 +117,10 @@ func (s *Source) Version() uint64 {
 // SetStatic swaps in a new timetable; realtime data is re-resolved on it.
 func (s *Source) SetStatic(f *gtfs.Feed) {
 	applyRouteOverrides(f, s.Cfg.Routes)
+	lines := buildLines(f, s.Cfg.LineScope)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.st.feed = f
+	s.st.feed, s.st.lines = f, lines
 	s.st.tracks = nil // trip indices change
 	if a := s.Cfg.Area; len(a) == 4 {
 		s.st.extent = &BBox{a[0], a[1], a[2], a[3]} // configured: the stops' bounds would mislead

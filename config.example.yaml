@@ -57,6 +57,9 @@ sources:
       # - {line: "8", color: "F4A300", text_color: "000000"}
       # One GTFS route only.
       # - {route: "MEB1", color: "0570B5"}
+    # Routes with one short name in different places are different lines
+    # (see config.LineScope). Rome has one route per number: no change there.
+    line_scope: {enabled: true}
     # Move buses to where they should be now: Rome's fixes are a minute old.
     position_estimate:
       enabled: true

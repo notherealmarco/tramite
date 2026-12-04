@@ -21,6 +21,7 @@ func (s *Source) LoadOptions() gtfs.Options {
 		o.LineVariant = rw.Apply
 	}
 	o.Shapes = s.Cfg.PositionEstimate.Enabled
+	o.Paths = true // trips and lines are drawn with them (/v1/shapes)
 	return o
 }
 

@@ -79,8 +79,12 @@ type StopTime struct {
 	// routeShortName (a route override).
 	RouteFriendlyName string `json:"routeFriendlyName,omitempty"`
 	RouteType         int    `json:"routeType"`
-	DirectionID       *int8  `json:"directionId,omitempty"`
-	Headsign          string `json:"headsign"`
+	// LineID and DestinationID: the trip's line and where it ends (see
+	// Lines).
+	LineID        string `json:"lineId,omitempty"`
+	DestinationID string `json:"destinationId,omitempty"`
+	DirectionID   *int8  `json:"directionId,omitempty"`
+	Headsign      string `json:"headsign"`
 	// TripShortName is the feed's trip_short_name, as MOTIS names it: the
 	// train number for trains, often an internal code for buses.
 	TripShortName      string    `json:"tripShortName,omitempty"`
@@ -190,7 +194,7 @@ func (s *Source) resolveRun(id string, stop int32, line string) (TripDay, bool) 
 		return TripDay{}, false
 	}
 	start := int32(hi*60 + mi)
-	number := strings.TrimPrefix(line, s.Prefix()+"_")
+	number := s.lineNumber(line) // the stop sets the place: the number is enough
 	var found []int32
 	for _, i := range f.ByStop[stop] {
 		t := f.StopTimes[i].Trip
@@ -461,6 +465,7 @@ func (s *Source) row(td TripDay, st gtfs.StopTime, now time.Time, pos bool) (Sto
 	if !end {
 		d.ScheduledDeparture, d.Departure = sched.UTC(), sched.UTC()
 	}
+	d.LineID, d.DestinationID = s.tripLine(td.Trip)
 	if tr.Direction >= 0 {
 		dir := tr.Direction
 		d.DirectionID = &dir

@@ -33,16 +33,21 @@ type TripView struct {
 	RouteColor     string `json:"routeColor,omitempty"`
 	RouteTextColor string `json:"routeTextColor,omitempty"`
 	// RouteFriendlyName: see StopTime.
-	RouteFriendlyName string      `json:"routeFriendlyName,omitempty"`
-	RouteType         int         `json:"routeType"`
-	DirectionID       *int8       `json:"directionId,omitempty"`
-	Headsign          string      `json:"headsign"`
-	TripShortName     string      `json:"tripShortName,omitempty"`
-	Cancelled         bool        `json:"cancelled,omitempty"`
-	TripFrom          Place       `json:"tripFrom"`
-	TripTo            Place       `json:"tripTo"`
-	Vehicle           *VehicleRef `json:"vehicle,omitempty"`
-	StopTimes         []TripStop  `json:"stopTimes"`
+	RouteFriendlyName string `json:"routeFriendlyName,omitempty"`
+	RouteType         int    `json:"routeType"`
+	// LineID and DestinationID: see StopTime. ShapeID: its path (GET
+	// /v1/shapes/{shape}), when the feed has one.
+	LineID        string      `json:"lineId,omitempty"`
+	DestinationID string      `json:"destinationId,omitempty"`
+	ShapeID       string      `json:"shapeId,omitempty"`
+	DirectionID   *int8       `json:"directionId,omitempty"`
+	Headsign      string      `json:"headsign"`
+	TripShortName string      `json:"tripShortName,omitempty"`
+	Cancelled     bool        `json:"cancelled,omitempty"`
+	TripFrom      Place       `json:"tripFrom"`
+	TripTo        Place       `json:"tripTo"`
+	Vehicle       *VehicleRef `json:"vehicle,omitempty"`
+	StopTimes     []TripStop  `json:"stopTimes"`
 }
 
 // Trip is a whole trip with its times at every stop, whatever its state
@@ -94,8 +99,9 @@ func (s *Source) tripView(td TripDay, now time.Time) *TripView {
 			out = &TripView{
 				Source: d.Source, TripID: d.TripID, GTFSTripID: d.GTFSTripID, ServiceDate: d.ServiceDate,
 				RouteID: d.RouteID, RouteShortName: d.RouteShortName, RouteColor: d.RouteColor, RouteTextColor: d.RouteTextColor,
-				RouteFriendlyName: d.RouteFriendlyName,
-				RouteType:         d.RouteType, DirectionID: d.DirectionID, Headsign: d.Headsign, TripShortName: d.TripShortName,
+				RouteFriendlyName: d.RouteFriendlyName, LineID: d.LineID, DestinationID: d.DestinationID,
+				ShapeID:   s.tripShapeID(td.Trip),
+				RouteType: d.RouteType, DirectionID: d.DirectionID, Headsign: d.Headsign, TripShortName: d.TripShortName,
 				TripFrom: d.TripFrom, TripTo: d.TripTo, Vehicle: d.Vehicle, StopTimes: []TripStop{},
 			}
 			if d.DepartureTimestampReason == ReasonInferred {

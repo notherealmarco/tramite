@@ -100,6 +100,8 @@ type Feed struct {
 	// unknown; parallel to StopTimes): only when loaded with Options.Shapes.
 	Shapes   map[string]*Shape
 	StopDist []float32
+	// Paths by shape_id: shapes simplified for drawing (Options.Paths).
+	Paths map[string]Path
 
 	services   []service
 	serviceIdx map[string]int32
@@ -122,6 +124,8 @@ type Options struct {
 	// Shapes loads shapes.txt and where each stop time is along its shape
 	// (from shape_dist_traveled), for placing buses along their route.
 	Shapes bool
+	// Paths loads shapes.txt simplified for drawing (Feed.Paths).
+	Paths bool
 }
 
 // Load parses a GTFS zip. loc overrides the agency timezone when not nil.
@@ -250,6 +254,14 @@ func LoadWith(data []byte, loc *time.Location, version string, opts Options) (*F
 	}
 	if opts.Shapes {
 		if err := f.loadShapes(files["shapes.txt"]); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case opts.Paths && opts.Shapes:
+		f.pathsFromShapes()
+	case opts.Paths:
+		if err := f.loadPaths(files["shapes.txt"]); err != nil {
 			return nil, err
 		}
 	}

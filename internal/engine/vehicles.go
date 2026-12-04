@@ -22,9 +22,13 @@ type VehicleInfo struct {
 	// routeShortName (a route override).
 	RouteFriendlyName string `json:"routeFriendlyName,omitempty"`
 	// RouteType: GTFS route_type, when the route is known.
-	RouteType           *int    `json:"routeType,omitempty"`
-	Headsign            string  `json:"headsign,omitempty"`
-	TripShortName       string  `json:"tripShortName,omitempty"`
+	RouteType     *int   `json:"routeType,omitempty"`
+	Headsign      string `json:"headsign,omitempty"`
+	TripShortName string `json:"tripShortName,omitempty"`
+	// LineID: its line (see Lines); DestinationID: where its trip ends
+	// (a destination of that line), when the trip is known.
+	LineID              string  `json:"lineId,omitempty"`
+	DestinationID       string  `json:"destinationId,omitempty"`
 	TripID              string  `json:"tripId,omitempty"`
 	GTFSTripID          string  `json:"gtfsTripId,omitempty"`
 	DirectionID         *int8   `json:"directionId,omitempty"`
@@ -90,8 +94,9 @@ func extent(stops []gtfs.Stop) *BBox {
 
 // VehicleFilter selects live buses; empty fields match everything.
 type VehicleFilter struct {
-	// Line: what passengers call it, the API line id "<prefix>_<number>"
-	// ("it-Lazio-Rome_85"): every GTFS route with that short name.
+	// Line: an API line id (see Lines): "<prefix>_<number>@<route_id>" is
+	// that line; "<prefix>_<number>" ("it-Lazio-Rome_85") every GTFS route
+	// with that short name.
 	Line string
 	// Route: one GTFS route exactly, the API route id "<prefix>_<route_id>".
 	Route string
@@ -104,7 +109,11 @@ func (s *Source) Vehicles(f VehicleFilter) []VehicleInfo {
 	defer s.mu.RUnlock()
 	out := []VehicleInfo{}
 	now := s.Now()
-	line := strings.TrimPrefix(f.Line, s.Prefix()+"_")
+	number := s.lineNumber(f.Line)
+	scoped, li := strings.Contains(f.Line, "@"), int32(-1)
+	if scoped {
+		li, _ = s.lineOf(f.Line)
+	}
 	for k, v := range s.vehiclesAt(now) {
 		if !v.HasPos {
 			continue
@@ -113,7 +122,11 @@ func (s *Source) Vehicles(f VehicleFilter) []VehicleInfo {
 		if f.Box != nil && !f.Box.Contains(vi.Lat, vi.Lon) {
 			continue
 		}
-		if (f.Route != "" && vi.RouteID != f.Route) || (f.Line != "" && !strings.EqualFold(vi.RouteShortName, line)) {
+		if (f.Route != "" && vi.RouteID != f.Route) || (f.Line != "" && !strings.EqualFold(vi.RouteShortName, number)) {
+			continue
+		}
+		// A scoped id: that line's buses (none if it names no line now).
+		if scoped && (li < 0 || vi.LineID != s.Prefix()+"_"+s.st.lines.lines[li].id) {
 			continue
 		}
 		out = append(out, vi)
@@ -146,6 +159,7 @@ func (s *Source) vehicleInfo(key string, v *live.Vehicle, now time.Time) Vehicle
 		vi.RouteID = r.ID
 		vi.setRoute(r)
 		vi.Headsign, vi.TripShortName, vi.TripID, vi.GTFSTripID = tr.Headsign, tr.ShortName, s.tripID(td), tr.ID
+		vi.LineID, vi.DestinationID = s.tripLine(td.Trip)
 		if tr.Direction >= 0 {
 			d := tr.Direction
 			vi.DirectionID = &d
@@ -157,6 +171,7 @@ func (s *Source) vehicleInfo(key string, v *live.Vehicle, now time.Time) Vehicle
 	} else if ri, ok := f.RouteIdx[v.Trip.RouteID]; ok {
 		r := &f.Routes[ri]
 		vi.setRoute(r)
+		vi.LineID = s.routeLineID(ri)
 	}
 	if vi.StopID != "" {
 		vi.StopID = s.Prefix() + "_" + vi.StopID

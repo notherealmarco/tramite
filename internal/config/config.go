@@ -120,6 +120,32 @@ type Source struct {
 	// and listed in /v1/sources so clients apply them to the same lines
 	// from other backends (e.g. Transitous journeys).
 	Routes []RouteOverride `yaml:"routes"`
+
+	// LineScope: see LineScope.
+	LineScope LineScope `yaml:"line_scope"`
+}
+
+// LineScope: what one line is when several GTFS routes have the same short
+// name. Off, a line is every route with that name in the source (Toscana's
+// 5 is Pisa's, Florence's and Livorno's together). On, routes with the same
+// name and route_type are one line when:
+//   - same agency: their stops come within SameAgencyApartMeters of each
+//     other somewhere (two towns' lines stay apart; one line's way out and
+//     way back as two routes, on one-way streets, stay together);
+//   - any agencies: their main ends (the first and last stop most of their
+//     trips have) are the same, either way round, within SameEndsMeters;
+//   - different agencies: at least Cover of the shorter route's stops are
+//     within 50 m of the other's stops (a line run by several operators).
+//
+// Chained: A with B and B with C is one line. Checked on 19 Italian feeds
+// (Dec 2026): Toscana's and START's lines per town, Trento's and Rovereto's
+// apart, Calabria's ways out and back together, GrandaBus's lines shared by
+// several operators together.
+type LineScope struct {
+	Enabled               bool    `yaml:"enabled"`
+	SameAgencyApartMeters float64 `yaml:"same_agency_apart_m"`
+	SameEndsMeters        float64 `yaml:"same_ends_m"`
+	Cover                 float64 `yaml:"cover"`
 }
 
 // Rewrite is a regexp substitution on an id or name.
@@ -440,6 +466,16 @@ func (c *Config) applyDefaults() {
 		if pe.HistoryDays == 0 {
 			pe.HistoryDays = 7
 		}
+		ls := &s.LineScope
+		if ls.SameAgencyApartMeters == 0 {
+			ls.SameAgencyApartMeters = 1500
+		}
+		if ls.SameEndsMeters == 0 {
+			ls.SameEndsMeters = 500
+		}
+		if ls.Cover == 0 {
+			ls.Cover = 0.5
+		}
 		q := &s.Quirks.Inference
 		def(&q.Turnaround, 3*time.Minute)
 		def(&q.MaxDelay, time.Hour)
@@ -502,6 +538,9 @@ func (c *Config) validate() error {
 			pe.RecentBuses < 0 || pe.HistoryDays < 0 || pe.RecentWindow.Duration < 0 || pe.MaxAge.Duration < 0 ||
 			pe.Dwell.Duration < 0 || pe.StopRadiusMeters < 0 || pe.DwellPriorPassages < 0 || pe.MaxFixGap.Duration < 0 {
 			return fmt.Errorf("source %s: position_estimate: push_every must be at least 1s, the rest not negative", s.ID)
+		}
+		if ls := s.LineScope; ls.SameAgencyApartMeters < 0 || ls.SameEndsMeters < 0 || ls.Cover < 0 || ls.Cover > 1 {
+			return fmt.Errorf("source %s: line_scope: distances must not be negative, cover is 0..1", s.ID)
 		}
 		for _, r := range s.Routes {
 			switch {

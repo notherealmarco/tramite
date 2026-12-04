@@ -177,3 +177,24 @@ func TestExampleConfigParses(t *testing.T) {
 		t.Fatalf("example has no route overrides: %+v", c.Sources)
 	}
 }
+
+func TestLineScopeConfig(t *testing.T) {
+	c, err := Parse([]byte(`sources: [{id: a, static: {url: x}, line_scope: {enabled: true}}, {id: b, static: {url: y}, line_scope: {cover: 0.9}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ls := c.Sources[0].LineScope; !ls.Enabled || ls.SameAgencyApartMeters != 1500 || ls.SameEndsMeters != 500 || ls.Cover != 0.5 {
+		t.Errorf("defaults: %+v", ls)
+	}
+	if ls := c.Sources[1].LineScope; ls.Enabled || ls.Cover != 0.9 {
+		t.Errorf("set: %+v", ls)
+	}
+	for _, bad := range []string{
+		`sources: [{id: a, static: {url: x}, line_scope: {cover: 1.5}}]`,
+		`sources: [{id: a, static: {url: x}, line_scope: {same_ends_m: -1}}]`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
